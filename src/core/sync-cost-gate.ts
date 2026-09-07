@@ -41,6 +41,7 @@ import {
 } from './minions/embed-backfill-admission.ts';
 import { discoverGitRoot, git, gitRelativePath, hasOriginRemote, isDetachedHead, unique } from './sync-git.ts';
 import { readManagedMode } from './persistence/managed-mode.ts';
+import { isSyncDisabledConfig } from './sync-policy.ts';
 
 /**
  * Walk ONE source's working tree and sum tokens for every syncable file.
@@ -284,8 +285,8 @@ export function estimateInlineNewTokens(
 
   for (const src of sources) {
     if (!src.local_path) continue;
-    const cfg = (src.config || {}) as { syncEnabled?: boolean; strategy?: 'markdown' | 'code' | 'auto' };
-    if (cfg.syncEnabled === false) continue;
+    if (isSyncDisabledConfig(src.config)) continue;
+    const cfg = (src.config || {}) as { strategy?: 'markdown' | 'code' | 'auto' };
     const strategy = cfg.strategy ?? 'markdown';
     const localPath = src.local_path;
 
