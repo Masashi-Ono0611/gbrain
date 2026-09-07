@@ -24,6 +24,8 @@ import { assertManagedRepoPathApplicable, assertSyncApplicable } from '../../cor
 import { performPlainDirectorySync, plainDirectorySyncRoot } from './plain-directory.ts';
 import { noteIdentityDowngrades } from '../../core/sync-identity-downgrades.ts';
 import { SyncLockBusyError, formatLockBusyMessage, buildPartialResult } from '../../core/sync-lock.ts';
+import { isSyncDisabledForSource, SyncDisabledError } from '../../core/sync-policy.ts';
+import { DEFAULT_SOURCE_ID } from '../../core/sync.ts';
 import type { SyncOpts, SyncResult } from '../sync.ts';
 import type { IdleSkip } from '../../core/persistence/sync-idle-skips.ts';
 import { runConnectorSync } from './connector.ts';
@@ -34,6 +36,11 @@ import { ignoredPrivacyLabelRunNotice } from '../../core/search/ignored-privacy-
 import { extractIncrementalF6ForSync, isF6IncrementalEnabled, withF6SyncCommittedTracker, type ExpectedPageRevision } from '../../core/facts/f6-incremental.ts';
 
 export async function performSync(engine: BrainEngine, opts: SyncOpts): Promise<SyncResult> {
+  // Enforce the per-source sync policy before either lock path or managed dispatch.
+  const effectiveSourceId = opts.sourceId ?? DEFAULT_SOURCE_ID;
+  if (await isSyncDisabledForSource(engine, effectiveSourceId)) {
+    throw new SyncDisabledError(effectiveSourceId);
+  }
   return performSyncWithRecursionFlag(engine, opts, false);
 }
 
