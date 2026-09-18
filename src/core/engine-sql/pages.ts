@@ -28,6 +28,7 @@ import { privatePagesFilterFragment, privateSnapshotFilterFragment, privatePages
 import { validDateSql } from '../valid-time.ts';
 import { quarantineFilterFragment } from '../quarantine.ts';
 import { pageHasMarkedTakeSql, rederiveHiddenSql, trustFloorSql } from '../eligibility/sql.ts';
+import { buildVisibilityClause } from '../search/sql-ranking.ts';
 import { normalizeSlug, validateSlug, contentHash, isBlankBody, rowToPage, rowToStalePage, isMissingSchemaObject, warnOncePerProcess } from '../utils.ts';
 import { DELETE_BATCH_SIZE } from '../engine-constants.ts';
 import { derivedOriginPurgeHold, OWED_PURGE_OP } from '../persistence/derived-origin-hold.ts';
@@ -554,6 +555,9 @@ export async function listPages(exec: ScopedRead, filters?: PageFilters): Promis
 
     const typeCondition = filters?.type ? sqlFragment`AND p.type = ${filters.type}` : sqlFragment``;
     const tagJoin = filters?.tag ? sqlFragment`JOIN tags t ON t.page_id = p.id` : sqlFragment``;
+    const joins = filters?.requireSafeChunks === true
+      ? sqlFragment`${tagJoin} JOIN sources s ON s.id = p.source_id`
+      : tagJoin;
     const tagCondition = filters?.tag ? sqlFragment`AND t.tag = ${filters.tag}` : sqlFragment``;
     // v0.45.7 keyset (updated_at, slug[, source_id]) supersedes updated_after when set.
     const keyset = filters?.updatedAfterKeyset;
@@ -613,6 +617,14 @@ export async function listPages(exec: ScopedRead, filters?: PageFilters): Promis
     const trustCondition = filters?.minTrust && filters.minTrust !== 'external_untrusted'
       ? trustedSql(` AND ${trustFloorSql('p', filters.minTrust)} AND NOT EXISTS (SELECT 1 FROM sources guest_src WHERE guest_src.id = p.source_id AND ${guestSourceSql('guest_src.config', 'guest_src.id')})`)
       : sqlFragment``;
+    // Opt-in search visibility for canonical bodies in untrusted responses.
+    // Administrative listPages calls retain their existing behavior.
+    const privateAndVisibilityCondition = filters?.requireSafeChunks === true
+      ? sqlFragment`${privateCondition} ${trustedSql(buildVisibilityClause('p', 's', {
+          excludePrivate: filters.excludePrivate,
+          requireSafeChunks: true,
+        }))}`
+      : privateCondition;
     const effectiveAfterCondition = filters?.effective_after
       ? sqlFragment`AND p.effective_date >= ${filters.effective_after}::timestamptz`
       : sqlFragment``;
@@ -634,8 +646,8 @@ export async function listPages(exec: ScopedRead, filters?: PageFilters): Promis
         : sqlFragment`p.*`;
       const { rows } = await exec.run(sqlFragment`
         SELECT ${columns}, to_char(p.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at_iso FROM pages p
-        ${tagJoin}
-        WHERE ${trustedSql(rederiveHiddenSql('pages', 'p'))} ${typeCondition} ${tagCondition} ${updatedCondition} ${slugCondition}${patternCondition}${excludedSlugCondition} ${slugAfterCondition} ${sourceCondition} ${deletedCondition} ${privateCondition}${trustCondition} ${effectiveAfterCondition} ${effectiveBeforeCondition}${whereCondition}
+        ${joins}
+        WHERE ${trustedSql(rederiveHiddenSql('pages', 'p'))} ${typeCondition} ${tagCondition} ${updatedCondition} ${slugCondition}${patternCondition}${excludedSlugCondition} ${slugAfterCondition} ${sourceCondition} ${deletedCondition} ${privateAndVisibilityCondition}${trustCondition} ${effectiveAfterCondition} ${effectiveBeforeCondition}${whereCondition}
         ORDER BY ${orderBy} LIMIT ${limit} OFFSET ${offset}
       `);
       if (!filters?.listColumnsOnly && !filters?.omitBodies) {
