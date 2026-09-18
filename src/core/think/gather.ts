@@ -9,7 +9,8 @@
  *
  * Each retriever returns a ranked list with normalized scores. We fuse them
  * via RRF (k=60, same constant as src/core/search/hybrid.ts). The final
- * merged set is capped at gather_limit and dedup'd by `(slug, row_num?)`.
+ * merged set is capped at gather_limit; pages use `(source_id, slug)` identity
+ * and takes use `(page_slug, row_num)` identity.
  *
  * The page hits and take hits are returned as separate lists so the synth
  * step can render them into distinct <pages> / <takes> blocks for the prompt.
@@ -249,6 +250,8 @@ export async function runGather(
   const visibleLeads = async (rows: Page[]): Promise<string[]> =>
     (await overlaidBoundedRows(engine, await Promise.all(rows.map(async p => ({ slug: p.slug, source_id: p.source_id ?? 'default', compiled_truth: await pageLeadSource(engine, p) ?? '' })))))
       .map(r => opts.remote === false ? r.compiled_truth ?? '' : boundedProjectedPrefix(r.compiled_truth));
+  const pageIdentity = (page: Pick<SearchResult, 'slug' | 'source_id'>) =>
+    `${page.source_id ?? 'default'}\0${page.slug}`;
 
   // Sanitize the question for any path that includes it in an LLM prompt.
   // (Direct DB search is fine — those are parameterized queries.)
@@ -336,8 +339,19 @@ export async function runGather(
           ...(window.endMs !== null ? { effective_before: new Date(window.endMs).toISOString() } : {}),
           limit: 50, ...pageScope, excludeSlugPrefixes: resolveHardExcludes(),
         }).then(async pages => {
-          const leads = await visibleLeads(pages);
-          return pages.map((page, rank) => toSearchResult(page, rank, leads[rank]!));
+          // Reject rows changed since enumeration before reading their bounded leads.
+          const hydrated = await Promise.all(pages.map(async (page, rank) => {
+            const current = await engine.getPage(page.slug, {
+              ...pageScope, sourceId: page.source_id ?? 'default', sourceIds: undefined,
+            });
+            if (!current || current.id !== page.id
+              || current.knowledge_revision !== page.knowledge_revision
+              || current.text_projection_revision !== page.text_projection_revision) return null;
+            return { current, rank };
+          }));
+          const eligible = hydrated.filter(row => row !== null);
+          const leads = await visibleLeads(eligible.map(row => row.current));
+          return eligible.map(({ current, rank }, i) => toSearchResult(current, rank, leads[i]!));
         })
     ).catch((e) => {
       rethrowCapabilityRefusal(e);
@@ -347,7 +361,10 @@ export async function runGather(
     }),
   ]).then(([hybrid, floor]) => {
     const seen = new Set<string>();
-    const combined = [...hybrid, ...floor].filter(page => !seen.has(page.slug) && !!seen.add(page.slug));
+    const combined = [...hybrid, ...floor].filter(page => {
+      const identity = pageIdentity(page);
+      return !seen.has(identity) && !!seen.add(identity);
+    });
     const filtered = filterPagesToWindow(combined, window);
     windowDiagnostic = { dropped: filtered.droppedOutOfWindow, undatedKept: filtered.undatedKept };
     outsideWindowSlugs = filtered.dropped.map(page => page.slug);
@@ -356,9 +373,9 @@ export async function runGather(
     // each side's own rank order; only the cut point between them moves. The
     // floor tail takes every slot the head left, so a short hybrid leg still
     // fills the gather exactly as it did before.
-    const hybridSlugs = new Set(hybrid.map(page => page.slug));
-    const fromHybrid = filtered.kept.filter(page => hybridSlugs.has(page.slug));
-    const fromFloor = filtered.kept.filter(page => !hybridSlugs.has(page.slug));
+    const hybridPages = new Set(hybrid.map(pageIdentity));
+    const fromHybrid = filtered.kept.filter(page => hybridPages.has(pageIdentity(page)));
+    const fromFloor = filtered.kept.filter(page => !hybridPages.has(pageIdentity(page)));
     const reserved = Math.min(fromFloor.length, Math.floor(gatherLimit * WINDOW_FLOOR_RESERVED_SHARE));
     const head = fromHybrid.slice(0, Math.max(0, gatherLimit - reserved));
     return [...head, ...fromFloor.slice(0, gatherLimit - head.length)];
