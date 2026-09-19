@@ -41,6 +41,7 @@ import { fenceTranscriptText, neutralizeToolCalls, quoteLabel, type OperatorMeet
 import { ensureWellFormed } from '../text-safe.ts';
 import { CJK_SLUG_CHARS } from '../cjk.ts';
 import type { IntentAsk } from '../search/decide-retrieval.ts';
+import { runWithLimit } from '../worker-pool.ts';
 
 export interface ThinkGatherOpts {
   question: string;
@@ -117,6 +118,7 @@ export interface ThinkGatherResult {
  * the reservation is 0 and the merge is byte-identical to appending.
  */
 const WINDOW_FLOOR_RESERVED_SHARE = 0.25;
+const WINDOW_FLOOR_HYDRATE_CONCURRENCY = 8;
 
 const RRF_K = 60;
 
@@ -249,6 +251,7 @@ export async function runGather(
   const visibleLeads = async (rows: Page[]): Promise<string[]> =>
     (await overlaidBoundedRows(engine, await Promise.all(rows.map(async p => ({ slug: p.slug, source_id: p.source_id ?? 'default', compiled_truth: await pageLeadSource(engine, p) ?? '' })))))
       .map(r => opts.remote === false ? r.compiled_truth ?? '' : boundedProjectedPrefix(r.compiled_truth));
+  const floorPageScope = { ...pageScope, requireLiveVisibility: true };
   const pageIdentity = (page: Pick<SearchResult, 'slug' | 'source_id'>) =>
     `${page.source_id ?? 'default'}\0${page.slug}`;
 
@@ -336,19 +339,29 @@ export async function runGather(
       : engine.listPages({
           ...(window.startMs !== null ? { effective_after: new Date(window.startMs).toISOString() } : {}),
           ...(window.endMs !== null ? { effective_before: new Date(window.endMs).toISOString() } : {}),
-          limit: 50, ...pageScope, excludeSlugPrefixes: resolveHardExcludes(),
+          limit: 50, ...floorPageScope, excludeSlugPrefixes: resolveHardExcludes(),
         }).then(async pages => {
           // Reject rows changed since enumeration before reading their bounded leads.
-          const hydrated = await Promise.all(pages.map(async (page, rank) => {
-            const current = await engine.getPage(page.slug, {
-              ...pageScope, sourceId: page.source_id ?? 'default', sourceIds: undefined,
-            });
-            if (!current || current.id !== page.id
-              || current.knowledge_revision !== page.knowledge_revision
-              || current.text_projection_revision !== page.text_projection_revision) return null;
-            return { current, rank };
-          }));
-          const eligible = hydrated.filter(row => row !== null);
+          const hydrated = await runWithLimit({
+            items: pages,
+            limit: WINDOW_FLOOR_HYDRATE_CONCURRENCY,
+            fn: async (page, rank) => {
+              const current = await engine.getPage(page.slug, {
+                ...pageScope, sourceId: page.source_id ?? 'default', sourceIds: undefined,
+              });
+              if (!current || current.id !== page.id
+                || current.knowledge_revision !== page.knowledge_revision
+                || current.text_projection_revision !== page.text_projection_revision) return null;
+              return { current, rank };
+            },
+          });
+          const failures = hydrated.filter(result => !result.ok);
+          for (const failure of failures) rethrowCapabilityRefusal(failure.error);
+          if (failures.length > 0) {
+            warnings.push('GATHER_WINDOW_FLOOR_PARTIAL_FAILED');
+            process.stderr.write(`[think.gather] window floor dropped ${failures.length} failed snapshot read(s)\n`);
+          }
+          const eligible = hydrated.flatMap(result => result.ok && result.value !== null ? [result.value] : []);
           const leads = await visibleLeads(eligible.map(row => row.current));
           return eligible.map(({ current, rank }, i) => toSearchResult(current, rank, leads[i]!));
         })
