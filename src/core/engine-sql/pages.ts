@@ -554,7 +554,8 @@ export async function listPages(exec: ScopedRead, filters?: PageFilters): Promis
 
     const typeCondition = filters?.type ? sqlFragment`AND p.type = ${filters.type}` : sqlFragment``;
     const tagJoin = filters?.tag ? sqlFragment`JOIN tags t ON t.page_id = p.id` : sqlFragment``;
-    const joins = filters?.requireSafeChunks === true
+    const requireVisibility = filters?.requireLiveVisibility === true || filters?.requireSafeChunks === true;
+    const joins = requireVisibility
       ? sqlFragment`${tagJoin} JOIN sources s ON s.id = p.source_id`
       : tagJoin;
     const tagCondition = filters?.tag ? sqlFragment`AND t.tag = ${filters.tag}` : sqlFragment``;
@@ -616,12 +617,11 @@ export async function listPages(exec: ScopedRead, filters?: PageFilters): Promis
     const trustCondition = filters?.minTrust && filters.minTrust !== 'external_untrusted'
       ? trustedSql(` AND ${trustFloorSql('p', filters.minTrust)} AND NOT EXISTS (SELECT 1 FROM sources guest_src WHERE guest_src.id = p.source_id AND ${guestSourceSql('guest_src.config', 'guest_src.id')})`)
       : sqlFragment``;
-    // Opt-in search visibility for canonical bodies in untrusted responses.
-    // Administrative listPages calls retain their existing behavior.
-    const privateAndVisibilityCondition = filters?.requireSafeChunks === true
+    // Opt-in search visibility for canonical bodies; administrative listPages calls retain their existing behavior.
+    const privateAndVisibilityCondition = requireVisibility
       ? sqlFragment`${privateCondition} ${trustedSql(buildVisibilityClause('p', 's', {
-          excludePrivate: filters.excludePrivate,
-          requireSafeChunks: true,
+          excludePrivate: filters?.excludePrivate,
+          requireSafeChunks: filters?.requireSafeChunks === true,
         }))}`
       : privateCondition;
     const effectiveAfterCondition = filters?.effective_after
