@@ -809,6 +809,21 @@ async function runExport(args: string[]): Promise<void> {
     pushClient(client);
   }
 
+  // Import commits grants in bundle order. Replay the selected provider-wide
+  // default last, without exporting a default that no selected grant uses.
+  for (const provider of new Set(clients.filter((c) => !c.account).map((c) => c.provider))) {
+    const wide = clients.filter((c) => c.provider === provider && !c.account);
+    if (wide.length < 2) continue;
+    const def = await vault.getClient(provider);
+    const selected = wide.find((c) => c.client_id === def?.client_id);
+    if (!selected) continue;
+    clients.splice(clients.indexOf(selected), 1);
+    clients.push(selected);
+    const usesDefault = (e: CredentialEntry) =>
+      e.provider === provider && e.client_ref === 'byo' && e.meta.client_id === selected.client_id;
+    entries.sort((a, b) => Number(usesDefault(a)) - Number(usesDefault(b)));
+  }
+
   const passphrase = await passphraseFrom(args);
   const bundle = exportBundle({ credentials: entries, clients }, passphrase);
   writeFileSync(out, JSON.stringify(bundle, null, 2) + '\n', { mode: 0o600 });
