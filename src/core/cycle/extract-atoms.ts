@@ -585,7 +585,7 @@ async function filterTranscriptPageTwins(
         const withinRoot = relative(root, path);
         if (withinRoot !== '..' && !withinRoot.startsWith(`..${sep}`)
           && !isAbsolute(withinRoot)) transcriptFiles.set(transcript, path);
-      } catch { /* keep transcripts whose physical path is unavailable */ }
+      } catch { /* keep transcripts whose physical path is unavailable */ } // silent-read-ok: an unavailable transcript path cannot prove a twin
     }
     if (transcriptFiles.size === 0) return transcripts;
     const pages = await engine.executeRaw<{ source_path: string | null; slug: string }>(
@@ -598,13 +598,14 @@ async function filterTranscriptPageTwins(
       try {
         const path = resolveSourceLocalFilePath(localPath, page.source_path, page.slug);
         if (path) pageFiles.add(await realpath(path));
-      } catch { /* unresolved page cannot establish a twin */ }
+      } catch { /* unresolved page cannot establish a twin */ } // silent-read-ok: an unresolved page path cannot prove a twin
     }
     return transcripts.filter(transcript => {
       const path = transcriptFiles.get(transcript);
       return path === undefined || !pageFiles.has(path);
     });
-  } catch {
+  // silent-read-ok: when twin lookup fails, preserve the existing fail-soft extraction behavior
+  } catch { // capability-refusal-ok: transcript twin filtering is advisory on every engine
     return transcripts; // fail-soft: extraction still proceeds
   }
 }
