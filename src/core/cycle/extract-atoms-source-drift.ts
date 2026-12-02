@@ -14,6 +14,10 @@
  */
 
 import type { BrainEngine } from '../engine.ts';
+import { rethrowCapabilityRefusal } from '../engine-capability-refusal.ts';
+
+/** A count, or a marker that the count could not be read. */
+export type SourceDriftCount = { count: number; unreadable?: true };
 
 /**
  * Count live atoms bound to `pageSlug` in `sourceId` whose stored `source_hash`
@@ -39,15 +43,16 @@ import type { BrainEngine } from '../engine.ts';
  * later runs report whatever is still stale once they have extracted, which may
  * legitimately be nothing.
  *
- * Fail-soft: any query error returns 0. A reporting counter must never fail a
- * phase.
+ * Fail-soft: a query error returns `{ count: 0, unreadable: true }` (never a
+ * bare 0, which would read as "no drift"); a reporting counter must never fail
+ * a phase. An engine capability refusal is rethrown.
  */
 export async function countSourceChangedAtoms(
   engine: BrainEngine,
   sourceId: string,
   pageSlug: string,
   currentHash16: string,
-): Promise<number> {
+): Promise<SourceDriftCount> {
   try {
     const rows = await engine.executeRaw<{ cnt: number | string }>(
       `SELECT COUNT(*)::int AS cnt
@@ -62,8 +67,9 @@ export async function countSourceChangedAtoms(
       [sourceId, pageSlug, currentHash16],
     );
     const cnt = rows[0]?.cnt;
-    return cnt == null ? 0 : Number(cnt);
-  } catch {
-    return 0;
+    return { count: cnt == null ? 0 : Number(cnt) };
+  } catch (err) {
+    rethrowCapabilityRefusal(err);
+    return { count: 0, unreadable: true };
   }
 }
