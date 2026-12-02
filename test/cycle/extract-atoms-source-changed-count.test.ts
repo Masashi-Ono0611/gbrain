@@ -345,14 +345,21 @@ describe('extract_atoms per-page atoms_source_changed', () => {
     );
     await seedAtom('atoms/seeded/stale-one', { source_slug: PAGE_SLUG, source_hash: OLD_HASH16 });
 
-    expect(await countSourceChangedAtoms(engine, 'default', PAGE_SLUG, CURRENT_HASH16)).toBe(1);
+    expect(await countSourceChangedAtoms(engine, 'default', PAGE_SLUG, CURRENT_HASH16)).toEqual({ count: 1 });
   });
 
-  test('fails soft to 0 when the query throws', async () => {
+  test('reports an unreadable count, never a bare 0, when the query throws', async () => {
     const brokenEngine = {
       executeRaw: async () => { throw new Error('connection refused'); },
     } as unknown as typeof engine;
-    expect(await countSourceChangedAtoms(brokenEngine, 'default', PAGE_SLUG, CURRENT_HASH16)).toBe(0);
+    expect(await countSourceChangedAtoms(brokenEngine, 'default', PAGE_SLUG, CURRENT_HASH16)).toEqual({ count: 0, unreadable: true });
+  });
+
+  test('rethrows an engine capability refusal', async () => {
+    const refusingEngine = {
+      executeRaw: async () => { throw Object.assign(new Error('refused'), { code: 'engine_capability_missing' }); },
+    } as unknown as typeof engine;
+    await expect(countSourceChangedAtoms(refusingEngine, 'default', PAGE_SLUG, CURRENT_HASH16)).rejects.toThrow('refused');
   });
 });
 
