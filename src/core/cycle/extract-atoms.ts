@@ -117,7 +117,8 @@ import { ATOM_TYPES, ATOMS_RESPONSE_SCHEMA } from './extract-atoms-schema.ts';
 import { parseAtomsOutcome } from './extract-atoms-parse.ts';
 import { VERSION } from '../../version.ts';
 export { parseAtomsOutcome, parseAtomsResponse, type AtomsParseOutcome } from './extract-atoms-parse.ts';
-import { countSourceChangedAtoms } from './extract-atoms-source-drift.ts';
+import { countSourceChangedAtoms, type SourceDriftCount } from './extract-atoms-source-drift.ts';
+import { rethrowCapabilityRefusal } from '../engine-capability-refusal.ts';
 
 const DEFAULT_BUDGET_USD = 0.3;
 // #4529 + #4540: per-item extractor caps, overridable via
@@ -583,14 +584,18 @@ async function filterTranscriptPageTwins(
       try {
         const path = resolveSourceLocalFilePath(localPath, page.source_path, page.slug);
         if (path) pageFiles.add(await realpath(path));
+      // silent-read-ok: a local path that cannot be resolved only means this page is no twin; its transcript stays in
       } catch { /* unresolved page cannot establish a twin */ }
     }
     return transcripts.filter(transcript => {
       const path = transcriptFiles.get(transcript);
       return path === undefined || !pageFiles.has(path);
     });
-  } catch {
-    return transcripts; // fail-soft: extraction still proceeds
+  } catch (err) {
+    rethrowCapabilityRefusal(err);
+    console.warn(`[extract_atoms] transcript twin check failed for source ${sourceId}; extracting all ${transcripts.length} transcripts: ${err instanceof Error ? err.message : String(err)}`);
+    // silent-read-ok: the unfiltered list only skips the twin dedupe; no transcript is hidden and the failure is logged above
+    return transcripts;
   }
 }
 
@@ -952,6 +957,11 @@ export async function runPhaseExtractAtoms(
   let totalAtomsExtracted = 0;
   // Read-only drift visibility; see ./extract-atoms-source-drift.ts.
   let atomsSourceChanged = 0;
+  let atomsSourceChangedUnreadable = 0;
+  const addSourceChanged = (drift: SourceDriftCount): void => {
+    if (drift.unreadable) atomsSourceChangedUnreadable++;
+    else atomsSourceChanged += drift.count;
+  };
   let transcriptsProcessed = 0;
   let pagesProcessed = 0;
   let transcriptsSkipped = 0;
@@ -1254,7 +1264,7 @@ export async function runPhaseExtractAtoms(
         }
         // Zero yield ≠ zero atoms: earlier runs can have left stale rows.
         if (item.kind === 'page') {
-          atomsSourceChanged += await countSourceChangedAtoms(engine, sourceId, item.slug, item.contentHash.slice(0, 16));
+          addSourceChanged(await countSourceChangedAtoms(engine, sourceId, item.slug, item.contentHash.slice(0, 16)));
         }
         if (item.kind === 'transcript') transcriptsProcessed++;
         else pagesProcessed++;
@@ -1395,10 +1405,10 @@ export async function runPhaseExtractAtoms(
         // old completion flip and retirement steps.
         const sourceChanged = !truncated && item.kind === 'page'
           ? await countSourceChangedAtoms(engine, sourceId, item.slug, item.contentHash.slice(0, 16))
-          : 0;
+          : { count: 0 };
         const outcome = await publishUnmanagedAtoms(engine, sourceId, item, unmanagedAtoms, provenanceLinks, { partial: truncated, runId, originLabel, embed: !batchRun.replayOnly, requestedVisibility: visibility });
         if (outcome.state === 'held') { if (renamed.length) await atomFiles?.write([], renamed); continue; }
-        atomsSourceChanged += sourceChanged;
+        addSourceChanged(sourceChanged);
         await atomFiles?.write(unmanagedAtoms.map(atom => atom.slug), [...outcome.retired, ...renamed]);
         if (truncated) await recordPartialDisposition(engine, sourceId, item, maxInputChars);
         else if (item.kind === 'page') await stampAtomsScanHash(item, input.inputSha256);
@@ -1411,7 +1421,7 @@ export async function runPhaseExtractAtoms(
       // Dry-run wrote nothing, so report the pre-run live population. Normal
       // writes report the population before atomic generation publication.
       if (opts.dryRun && item.kind === 'page') {
-        atomsSourceChanged += await countSourceChangedAtoms(engine, sourceId, item.slug, item.contentHash.slice(0, 16));
+        addSourceChanged(await countSourceChangedAtoms(engine, sourceId, item.slug, item.contentHash.slice(0, 16)));
       }
       if (item.kind === 'transcript') transcriptsProcessed++;
       else pagesProcessed++;
@@ -1537,10 +1547,13 @@ export async function runPhaseExtractAtoms(
         ? ` (${transcriptsSkipped + pagesSkipped} budget-skipped)`
         : '') +
       (inputTruncated > 0 ? ` (${inputTruncated} input-truncated: the model did not read the tail)` : '') +
-      (atomsSourceChanged > 0 ? ` (${atomsSourceChanged} source-changed atoms)` : '') + atomBatchSummary(batchRun),
+      (atomsSourceChanged > 0 ? ` (${atomsSourceChanged} source-changed atoms)` : '') +
+      (atomsSourceChangedUnreadable > 0 ? ` (source-changed count unreadable for ${atomsSourceChangedUnreadable} pages)` : '') +
+      atomBatchSummary(batchRun),
     details: {
       atoms_extracted: totalAtomsExtracted,
       atoms_source_changed: atomsSourceChanged,
+      atoms_source_changed_unreadable: atomsSourceChangedUnreadable,
       transcripts_processed: transcriptsProcessed,
       transcripts_total: transcripts.length,
       transcripts_skipped_budget: transcriptsSkipped,
