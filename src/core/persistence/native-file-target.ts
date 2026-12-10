@@ -17,7 +17,11 @@ function fileNameTooLong(): OperationError {
     { detail: 'file_name_too_long', why: `A slug segment becomes a file or directory name, and file systems store at most ${NATIVE_NAME_MAX_BYTES} bytes per name.` });
 }
 
-export function nativeFileTarget(root: string, target: string, code?: string): string {
+/**
+ * `allowAbsent` (a delete or purge, which needs no file operation when the file is gone): an over-long name is looked
+ * up instead of refused, and one the file system reports absent or cannot store (ENOENT, ENAMETOOLONG) is no file.
+ */
+export function nativeFileTarget(root: string, target: string, code?: string, options: { allowAbsent?: boolean } = {}): string {
   const unsafe = () => new OperationError(code ?? 'source_changed', 'The canonical file target has no unambiguous native identity.',
     'Reconcile the recorded file path with the registered worktree before retrying publication.');
   const inaccessible = () => new OperationError(code ?? 'storage_error', 'The canonical file target cannot be accessed as a regular file.',
@@ -30,7 +34,7 @@ export function nativeFileTarget(root: string, target: string, code?: string): s
     const rootInfo = statSync(physicalRoot, { bigint: true });
     if (!rootInfo.isDirectory()) throw unsafe();
     const segments = path.split(sep);
-    if (segments.some(segment => Buffer.byteLength(segment) > NATIVE_NAME_MAX_BYTES)) throw fileNameTooLong();
+    if (!options.allowAbsent && segments.some(segment => Buffer.byteLength(segment) > NATIVE_NAME_MAX_BYTES)) throw fileNameTooLong();
     const names: string[] = [];
     let parent = physicalRoot;
     for (let i = 0; i < segments.length; i++) {
@@ -38,8 +42,9 @@ export function nativeFileTarget(root: string, target: string, code?: string): s
       let info: BigIntStats;
       try { info = lstatSync(join(parent, name), { bigint: true }); }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENAMETOOLONG') throw fileNameTooLong();
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const errno = (error as NodeJS.ErrnoException).code;
+        if (errno === 'ENAMETOOLONG' && !options.allowAbsent) throw fileNameTooLong();
+        if (errno !== 'ENOENT' && errno !== 'ENAMETOOLONG') throw error;
         names.push(...segments.slice(i));
         break;
       }

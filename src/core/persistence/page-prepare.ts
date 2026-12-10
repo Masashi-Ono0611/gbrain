@@ -531,7 +531,7 @@ export async function prepareFileTarget(engine: BrainEngine, row: Pick<WriteRequ
     if (!options.allowMissing && publishesDatabaseOnly(root, row.slug, snapshot)) return undefined;
     throw colonSlugWindowsRefusal(row.slug, row.source_id);
   }
-  const path = nativeFileTarget(binding.local_path, candidate);
+  const path = nativeFileTarget(binding.local_path, candidate, undefined, { allowAbsent: options.allowMissing === true && options.deleting === true });
   if (!isWriteTargetContained(path, root)) throw opError('source_changed', 'The canonical file target is outside its registered source.',
     `The file of ${row.slug} resolves outside source ${row.source_id}'s registered root (a symlinked directory or a moved checkout), so nothing was written. Inspect the owner before resubmitting; how to repair the checkout is the user's decision.`,
     { fix: ownerStatusFix(row.source_id) });
