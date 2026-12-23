@@ -220,20 +220,22 @@ function normalizeForOutsideFenceComparison(text: string): string {
   return trimmed;
 }
 
-function formatSpan(span: ExtractedFenceSpan, bodyEndingHeading: string | null): string {
-  if (!span.headingLine) return span.block;
-  if (bodyEndingHeading && span.spec.headingRe.test(bodyEndingHeading)) return span.block;
-  return `${span.headingLine}\n\n${span.block}`;
-}
-
 function appendExtractedFences(body: string, spans: readonly ExtractedFenceSpan[]): string {
   if (spans.length === 0) return body;
   const codeAt = unclosedCodeFenceStart(body);
   const head = (codeAt === -1 ? body : body.slice(0, codeAt)).replace(/(?:\r?\n)+$/, '');
   const tail = codeAt === -1 ? '' : body.slice(codeAt);
-  const headLastLine = head ? head.slice(head.lastIndexOf('\n') + 1).trim() : null;
-  const sections = spans.map((span, idx) => formatSpan(span, idx === 0 ? headLastLine : null)).join('\n\n');
-  const withSections = head ? `${head}\n\n${sections}` : sections;
+  let availableHeading = head.slice(head.lastIndexOf('\n') + 1).trim();
+  const sections: string[] = [];
+  for (const span of spans) {
+    if (availableHeading && span.spec.headingRe.test(availableHeading)) {
+      sections.unshift(span.block);
+      availableHeading = '';
+    } else {
+      sections.push(span.headingLine ? `${span.headingLine}\n\n${span.block}` : span.block);
+    }
+  }
+  const withSections = (head ? [head, ...sections] : sections).join('\n\n');
   return tail ? `${withSections}\n\n${tail}` : withSections;
 }
 
