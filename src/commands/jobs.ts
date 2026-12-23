@@ -168,7 +168,7 @@ USAGE
                             [--redact-secrets]   (shell only; scrubs inherit
                                                   values from stdout/stderr)
   gbrain jobs list [--status S] [--queue Q] [--limit N] [--json]
-  gbrain jobs list --finished-since ISO|CURSOR [--queue Q] [--name N] [--json]
+  gbrain jobs list --finished-since ISO|CURSOR [--status S] [--queue Q] [--name N] [--limit N] [--json]
   gbrain jobs list --group SPEND_GROUP [--json]
   gbrain jobs get <id> [--json]
   gbrain jobs wait <id> [--timeout 10m] [--json]  (exit 0 completed, 1 failed/dead/cancelled, 124 still running)
