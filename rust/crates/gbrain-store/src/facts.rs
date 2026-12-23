@@ -2165,18 +2165,27 @@ impl Store {
     }
 
     /// `countUnconsolidatedFacts(source_id)`: active rows with an entity, not consolidated, not
-    /// audit checkpoints.
+    /// audit checkpoints. On a managed brain, only facts eligible for a consolidation bucket count.
     pub fn count_unconsolidated_facts(&self, source_id: &str) -> Result<u64> {
         no_nul("countUnconsolidatedFacts", &[("source_id", source_id)])?;
         let read = self.read()?;
+        let managed = crate::persistence::brain_managed_in(&*read)?;
         let now = self.env.now_micros();
         let mut withdrawals = crate::trust::withdrawals::LedgerCache::default();
         let mut count = 0u64;
         for r in source_rows(&*read, source_id)? {
-            if r.entity_slug.is_some()
-                && r.consolidated_at_us.is_none()
+            let Some(entity) = &r.entity_slug else {
+                continue;
+            };
+            if r.consolidated_at_us.is_none()
                 && r.active(now)
                 && !r.audit_row()
+                && (!managed
+                    || (r.visibility == "world"
+                        && r.attributed_to.as_deref().is_none_or(|a| a == "user")
+                        && read_page(&*read, source_id, entity)?
+                            .is_some_and(|p| p.deleted_at_us.is_none())
+                        && !is_readers_sourced_fact(&*read, &r)?))
                 && !hidden_by_deleted_page(&*read, &r)?
                 && !hidden_by_quarantine(&*read, &r)?
                 && !hidden_by_rederive(&*read, &r)?

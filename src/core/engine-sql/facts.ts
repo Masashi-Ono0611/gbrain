@@ -32,7 +32,8 @@ import { compileRowNormalizer } from './normalize.ts';
 import { deletedPageProjectionHiddenSql, projectionEligibleSql, rederiveHiddenSql, withdrawnFactHiddenSql } from '../eligibility/sql.ts';
 import { FACT_WITHDRAWAL_STAMP_DEFERRED_SETTING } from '../facts/insert-guard-schema.ts';
 import { privateProvenanceFilterUnderPolicy } from '../search/private-visibility.ts';
-import { factVisibilitySql, onOwnedMemoryPageSql } from '../access/member-facts.ts';
+import { factVisibilitySql, onOwnedMemoryPageSql, readersSourcedFactSql } from '../access/member-facts.ts';
+import { managedModeFromRows } from '../persistence/managed-mode.ts';
 import { storedTrustTier } from '../trust/tier.ts';
 import { ensureWellFormed } from '../text-safe.ts';
 import { valueHash } from '../chronicle/ontology.ts';
@@ -596,8 +597,16 @@ export async function countUnconsolidatedFacts(exec: LegacyUnscopedRead, source_
     // listFactsByEntity(activeOnly), which filters them at read time — counting
     // them here would report a backlog the consolidator can never drain.
     // So are facts with no entity: consolidate reads (source, entity) buckets only (#5831).
-    const rows = (await exec.run<{ count: number }>(sqlFragment`
-      SELECT COUNT(*)::int AS count FROM facts
+    // Managed consolidation promotes public claims onto an existing entity page.
+    // Count candidate facts even while their bucket is too small or too young.
+    const rows = (await exec.run<{ count: number; enabled: boolean | null }>(sqlFragment`
+      SELECT mode.enabled, COUNT(*) FILTER (WHERE NOT mode.enabled OR (
+        visibility = 'world' AND (attributed_to IS NULL OR attributed_to = 'user')
+        AND EXISTS (SELECT 1 FROM pages target WHERE target.source_id = facts.source_id
+                    AND target.slug = facts.entity_slug AND target.deleted_at IS NULL)
+        AND NOT ${trustedSql(readersSourcedFactSql('facts'))}
+      ))::int AS count
+      FROM facts LEFT JOIN persistence_brain mode ON mode.singleton = 1
       WHERE source_id = ${source_id}
         AND entity_slug IS NOT NULL
         AND consolidated_at IS NULL
@@ -605,8 +614,9 @@ export async function countUnconsolidatedFacts(exec: LegacyUnscopedRead, source_
         AND (valid_until IS NULL OR valid_until > now())
         AND source != ALL(${AUDIT_ROW_SOURCES}::text[])
         AND ${trustedSql(projectionEligibleSql('facts', 'facts', undefined))}
+      GROUP BY mode.enabled
     `)).rows;
-    return Number(rows[0]?.count ?? 0);
+    return rows.length ? Number(managedModeFromRows(rows).count) : 0;
   }
 
 export async function findCandidateDuplicates(
