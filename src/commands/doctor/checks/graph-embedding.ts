@@ -160,6 +160,11 @@ export async function checkBrainstormHealth(engine: BrainEngine, opts: { sourceI
       `SELECT EXISTS (
          SELECT 1 FROM information_schema.columns
          WHERE table_name = 'pages' AND column_name = 'last_retrieved_at'
+           AND table_schema = (
+             SELECT n.nspname FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE c.oid = pg_catalog.to_regclass('pages')
+           )
        ) AS exists`,
       []
     );
