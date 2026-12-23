@@ -38,7 +38,7 @@ import { listTrustAllowRules } from '../trust/allow-rules.ts';
 import { readSyncContent, readSyncFile, syncGitPath, UNREADABLE_SYNC_FILE, type SyncDiscovery, type SyncEntry } from './sync-discovery.ts';
 import { pinnedWindowBlock, readBlobBytes, readBlobContents, readFilterDrivers, readPinnedBlob, readPinnedBytes, readPinnedContent, readTreeBlobs, SYNC_READ_BOUND, type MissingAttributes, type TreeBlob } from './sync-blobs.ts';
 import { screenSyncImport, type SyncImportScreenInput } from './sync-prepare.ts';
-import { committedContentOrMissing, filterOwnedRefusal, missingAttributesRefusal, nullBytesRefusal } from './sync-entry-fault.ts';
+import { committedContentOrMissing, directoryAt, filterOwnedRefusal, missingAttributesRefusal, nullBytesRefusal } from './sync-entry-fault.ts';
 import type { SyncProcessingOptions } from './sync-authority.ts';
 import { gitHoldItem, readSyncHoldPolicy, readSyncImportProvenance, type GitHoldCode, type GitHoldItem, type GitHoldRecord, type PreparationStallMeta, type SyncHoldPolicy } from './sync-holds.ts';
 import type { WriteRequest } from './model.ts';
@@ -80,6 +80,20 @@ function upcomingGitPaths(cursor: PinnedCursor): () => string[] {
 /** The pinned blob of one entry, or null when the commit lacks it; read with the entries after it (`readPinnedBlob`). */
 export function pinnedBlob(cursor: PinnedCursor, path: string): TreeBlob | null {
   return readPinnedBlob(cursor.gitRoot, cursor.target, syncGitPath(cursor, path), upcomingGitPaths(cursor));
+}
+
+function assertRegularBlob(path: string, blob: TreeBlob | null): void {
+  if (blob?.symlink) throw opError('source_changed', `Git records ${path} as a symbolic link.`,
+    'Replace the link with a regular file and commit it, or exclude its path from sync.', { detail: UNREADABLE_SYNC_FILE });
+}
+
+/** Check the pinned entry's mode even when a sparse checkout has no file to inspect. */
+export function readFreezeBytes(cursor: SyncDiscovery & { index: number }, entry: SyncEntry, blob: TreeBlob | null): Buffer | null {
+  if (!cursor.companyPlan) assertRegularBlob(entry.path, blob);
+  // A strict source reads the commit alone. A large blob takes the streamed path.
+  if (entry.committedOnly && !entry.working && (!blob || blob.size <= SYNC_READ_BOUND)) return blob && pinnedImageBytes(cursor, entry);
+  if (entry.action === 'delete' && directoryAt(cursor.root, entry.path)) return null;
+  return readSyncFile(cursor.root, entry.path);
 }
 
 let filterDrivers: { key: string; drivers: Map<string, string | null | MissingAttributes> } | null = null;
@@ -474,7 +488,7 @@ export async function dryRunScreen(engine: BrainEngine, discovery: SyncDiscovery
   const entries = discovery.entries.slice(discovery.index ?? 0).filter(entry => entry.action === 'import' && entry.slug);
   const committed = entries.filter(entry => !entry.working);
   const blobs = readTreeBlobs(discovery.gitRoot, discovery.target, committed.map(entry => syncGitPath(discovery, entry.path)));
-  const contents = readBlobContents(discovery.gitRoot, [...blobs.values()]);
+  const contents = readBlobContents(discovery.gitRoot, [...blobs.values()].filter(blob => !blob.symlink));
   const held: GitHoldItem[] = [];
   const normalized: Array<{ path: string; classes: string[] }> = [];
   const skipped: Array<{ path: string; code: string }> = [];
@@ -483,6 +497,7 @@ export async function dryRunScreen(engine: BrainEngine, discovery: SyncDiscovery
   for (const entry of entries) {
     try {
       const blob = entry.working ? null : blobs.get(syncGitPath(discovery, entry.path)) ?? null;
+      assertRegularBlob(entry.path, blob);
       if (isImageFilePath(entry.path)) {
         // #6529: with multimodal embedding on, the coordinated image importer takes the entry (only its size is screened).
         const hold = isMultimodalEnabled()

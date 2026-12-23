@@ -19,7 +19,7 @@ import { PAGE_MAX_BYTES } from '../page-size-policy.ts';
 /** The sync read bound (`readSyncFile`): bigger files are held without being read. The page ceiling (page-size-policy.ts), which also covers MAX_IMAGE_BYTES. */
 export const SYNC_READ_BOUND = PAGE_MAX_BYTES;
 
-export interface TreeBlob { oid: string; size: number }
+export interface TreeBlob { oid: string; size: number; symlink?: true }
 
 function git(gitRoot: string, args: string[], input?: string, maxBuffer = 32 * 1024 ** 2, env: NodeJS.ProcessEnv = {}): Buffer {
   return execFileSync('git', ['-c', 'core.quotepath=false', ...HARDENED_GIT_ARGS, '-C', gitRoot, ...args],
@@ -48,8 +48,9 @@ export function readTreeBlobs(gitRoot: string, target: string, gitPaths: string[
     for (const row of rows) {
       const tab = row.indexOf('\t');
       if (tab < 0 || wanted && !wanted.has(row.slice(tab + 1))) continue;
-      const [, kind, oid, size] = row.slice(0, tab).split(/\s+/);
-      if (kind === 'blob') out.set(row.slice(tab + 1), { oid: oid!, size: size === undefined ? Number.NaN : Number(size) });
+      const [mode, kind, oid, size] = row.slice(0, tab).split(/\s+/);
+      if (kind === 'blob') out.set(row.slice(tab + 1), { oid: oid!, size: size === undefined ? Number.NaN : Number(size),
+        ...(mode === '120000' ? { symlink: true } : {}) });
     }
     if (whole) break;
   }
