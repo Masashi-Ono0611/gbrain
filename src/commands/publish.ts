@@ -647,6 +647,13 @@ export function refuseOutOverPage(
   if (same) throw opError('invalid_params', `--out ${outPath} is the page itself, so the published copy would replace it; nothing was written.`, 'Pass a different --out path.');
 }
 
+function preparePublishOutput(inputPath: string, outPath: string): void {
+  refuseOutOverPage(inputPath, outPath);
+  const parent = dirname(outPath);
+  // A bare output name needs no directory creation. Windows Bun rejects mkdirSync('.').
+  if (parent !== '.') mkdirSync(parent, { recursive: true });
+}
+
 export async function runPublish(args: string[]) {
   const inputPath = args.find(a => !a.startsWith('--'));
   const outIdx = args.indexOf('--out');
@@ -677,8 +684,7 @@ export async function runPublish(args: string[]) {
 
   if (markdownOnly) {
     const outPath = resolveCallerPath(outIdx >= 0 ? args[outIdx + 1] : basename(resolvedInput, '.md') + '.shared.md', process.env, process.cwd());
-    refuseOutOverPage(resolvedInput, outPath);
-    mkdirSync(dirname(outPath), { recursive: true });
+    preparePublishOutput(resolvedInput, outPath);
     try {
       writeFileSync(outPath, cleaned + '\n', { flag: outIdx >= 0 ? 'w' : 'wx' });
     } catch (e) {
@@ -706,8 +712,7 @@ export async function runPublish(args: string[]) {
 
   // Determine output path
   const outPath = resolveCallerPath(outIdx >= 0 ? args[outIdx + 1] : basename(resolvedInput, '.md') + '.html', process.env, process.cwd());
-  refuseOutOverPage(resolvedInput, outPath);
-  mkdirSync(dirname(outPath), { recursive: true });
+  preparePublishOutput(resolvedInput, outPath);
   writeFileSync(outPath, html);
 
   console.log(`Published: ${outPath}`);
