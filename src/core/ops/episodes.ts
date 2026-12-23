@@ -337,6 +337,12 @@ function isValidIsoTimestamp(value: string): boolean {
   return Number.isFinite(Date.parse(value));
 }
 
+function episodeBoundNanoseconds(value: string): bigint {
+  // Date.parse applies the UTC offset but only keeps the first three fractional digits.
+  const submillisecondDigits = /\.\d{3}(\d+)/.exec(value)?.[1] ?? '';
+  return BigInt(Date.parse(value)) * 1_000_000n + BigInt(submillisecondDigits.padEnd(6, '0'));
+}
+
 function validateOptionalToken(
   ctx: Pick<OperationContext, 'remote' | 'transport'>,
   raw: unknown,
@@ -430,7 +436,7 @@ export function validateEpisodeQuery(
     );
   }
   const until = rawUntil !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(rawUntil) ? `${rawUntil}T23:59:59.999Z` : rawUntil;
-  if (since !== undefined && until !== undefined && Date.parse(since) > Date.parse(until)) {
+  if (since !== undefined && until !== undefined && episodeBoundNanoseconds(since) > episodeBoundNanoseconds(until)) {
     throw invalidParam(
       ctx,
       EPISODE_QUERY_OP_NAME,
