@@ -30,6 +30,7 @@ import { dropInvalidConcurrentIndex, migrationNotice } from './schema-migrations
 import { migrationStatementTimeoutMs } from './migration-timeout.ts';
 import { isLockTimeoutError } from './retry-matcher.ts';
 import { resolveSchemaLockTimeoutMs, schemaLockBlockedError } from './postgres-engine/schema-lock-timeout.ts';
+import { holdReachCte } from './write-gate-binding.ts';
 
 export interface PreludeContext {
   /** Statement budget for each batch transaction (Postgres). */
@@ -229,9 +230,29 @@ async function v221(engine: BrainEngine, ctx: PreludeContext): Promise<void> {
   });
 }
 
+/** v333's payload fallback counts surviving destinations. If a rename was recorded but none survived,
+ * the payload is only a candidate. Classify those holds before v333 binds and deduplicates them. */
+async function v333(engine: BrainEngine, ctx: PreludeContext): Promise<void> {
+  await addColumn(engine, ctx, 'ALTER TABLE write_gate_holds ADD COLUMN IF NOT EXISTS page_id BIGINT');
+  await addColumn(engine, ctx, 'ALTER TABLE write_gate_holds ADD COLUMN IF NOT EXISTS page_candidates BIGINT[]');
+  await batchedUpdate(engine, ctx, {
+    version: 333, table: 'write_gate_holds', what: 'marking holds with no surviving rename destination',
+    set: 'page_candidates = ARRAY[p.id::bigint]',
+    from: 'pages p',
+    where: `t.page_id IS NULL AND t.page_candidates IS NULL AND p.source_id = t.source_id
+      AND p.id = CASE WHEN (t.payload->>'page_id') ~ '^[0-9]{1,9}$' THEN (t.payload->>'page_id')::integer END
+      AND NOT EXISTS (SELECT 1 FROM pages cur WHERE cur.source_id = t.source_id AND cur.slug = t.slug)
+      AND EXISTS (SELECT 1 FROM slug_aliases WHERE source_id = t.source_id AND alias_slug = t.slug
+                  UNION ALL SELECT 1 FROM slug_rename_history WHERE source_id = t.source_id AND old_slug = t.slug)
+      AND NOT EXISTS (${holdReachCte('t')}
+        SELECT 1 FROM reach JOIN pages dest ON dest.source_id = t.source_id AND dest.slug = reach.s
+        WHERE dest.deleted_at IS NULL)`,
+  });
+}
+
 /** Preludes by migration version. */
 export const MIGRATION_PRELUDES: ReadonlyMap<number, MigrationPrelude> = new Map<number, MigrationPrelude>([
-  [11, v011], [28, v028], [33, v033], [116, v116], [161, v161], [221, v221],
+  [11, v011], [28, v028], [33, v033], [116, v116], [161, v161], [221, v221], [333, v333],
 ]);
 
 /** The runner calls this right before a migration's SQL; a lock wait that runs out is the schema-lock refusal, as for the SQL. */
