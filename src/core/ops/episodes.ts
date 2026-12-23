@@ -321,7 +321,8 @@ function isValidIsoTimestamp(value: string): boolean {
   const month = Number(m[2]);
   const day = Number(m[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const cal = new Date(Date.UTC(year, month - 1, day));
+  const cal = new Date(0);
+  cal.setUTCFullYear(year, month - 1, day); // Date.UTC adds 1900 to years 0 through 99.
   if (cal.getUTCFullYear() !== year || cal.getUTCMonth() !== month - 1 || cal.getUTCDate() !== day) return false;
   if (m[4] !== undefined) {
     const hour = Number(m[4]);
