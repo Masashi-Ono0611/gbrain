@@ -1259,7 +1259,7 @@ export async function runForget(engine: BrainEngine | (() => Promise<BrainEngine
   const { parseWriteRequestId } = await import('../core/persistence/preconditions.ts');
   const { randomUUID } = await import('node:crypto');
   const { opError, operations } = await import('../core/operations.ts');
-  const { reportPersistenceCliError } = await import('./persistence-delegate.ts');
+  const { delegateOrConnectForWrite, reportPersistenceCliError } = await import('./persistence-delegate.ts');
   const json = args.includes('--json');
   let requestId: string;
   try {
@@ -1309,9 +1309,9 @@ export async function runForget(engine: BrainEngine | (() => Promise<BrainEngine
     const { getCliOptions } = await import('../core/cli-options.ts');
     const cli = getCliOptions();
     const source = sourceValue ?? null;
-    const delegated = await maybeDelegateLocalOperation('forget', params, cfg, {
+    const delegated = await delegateOrConnectForWrite(engine, () => maybeDelegateLocalOperation('forget', params, cfg, {
       brain: cli.brain, source, timeoutMs: cli.timeoutMs ?? undefined,
-    });
+    }));
     let result: {
       id: string;
       expired: boolean;
@@ -1320,7 +1320,7 @@ export async function runForget(engine: BrainEngine | (() => Promise<BrainEngine
     };
     if (delegated.handled) result = delegated.result as typeof result;
     else {
-      const connected = typeof engine === 'function' ? await engine() : engine;
+      const connected = delegated.engine;
       const sourceId = await resolveSourceId(connected, source);
       const op = operations.find(operation => operation.name === 'forget')!;
       result = await op.handler({ engine: connected, config: cfg ?? { engine: 'pglite' }, remote: false,

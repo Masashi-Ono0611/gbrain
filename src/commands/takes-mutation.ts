@@ -14,7 +14,7 @@ import { maybeDelegateLocalOperation } from '../core/persistence/local-client.ts
 import { resolveSourceId } from '../core/source-resolver.ts';
 import { callRemoteTool, unpackToolResult } from '../core/mcp-client.ts';
 import { setCliExitVerdict, writeStdoutFinal } from '../core/cli-force-exit.ts';
-import { reportPersistenceCliError } from './persistence-delegate.ts';
+import { delegateOrConnectForWrite, reportPersistenceCliError } from './persistence-delegate.ts';
 
 const names = ['add', 'update', 'supersede', 'resolve', 'remove'] as const;
 export type TakesMutation = typeof names[number];
@@ -118,12 +118,12 @@ export async function runTakesMutation(engine: BrainEngine | (() => Promise<Brai
           why: 'The same takes mutation without the local-host flags; the remote credential picks its source.' });
       result = unpackToolResult(await callRemoteTool(config!, operation, params, { timeoutMs: cli.timeoutMs ?? 30_000, writeWaitMs: currentCliWriteWait().waitMs }));
     } else {
-      const delegated = await maybeDelegateLocalOperation(operation, params, config, {
+      const delegated = await delegateOrConnectForWrite(engine, () => maybeDelegateLocalOperation(operation, params, config, {
         brain: cli.brain, source: parsed.sourceId ?? null, timeoutMs: cli.timeoutMs ?? undefined,
-      });
+      }));
       if (delegated.handled) result = delegated.result as Record<string, unknown>;
       else {
-        const connected = typeof engine === 'function' ? await engine() : engine;
+        const connected = delegated.engine;
         const { operations } = await import('../core/operations.ts');
         const op = operations.find(candidate => candidate.name === operation)!;
         result = await op.handler({ engine: connected, config: config ?? { engine: 'pglite' }, remote: false,
@@ -176,13 +176,13 @@ export async function runTakesRebuild(engine: BrainEngine | (() => Promise<Brain
     if (isThinClient(config)) throw invalid('takes rebuild runs only on the brain host.',
       'Run gbrain takes rebuild on the brain host; a remote connection cannot rebuild the takes index.');
     const params: Record<string, unknown> = { slug, request_id: randomUUID() };
-    const delegated = await maybeDelegateLocalOperation('takes_rebuild', params, config, {
+    const delegated = await delegateOrConnectForWrite(engine, () => maybeDelegateLocalOperation('takes_rebuild', params, config, {
       brain: cli.brain, source: sourceId ?? null, timeoutMs: cli.timeoutMs ?? undefined,
-    });
+    }));
     let result: { source_id: string; pagesScanned: number; takesUpserted: number; warnings: string[] };
     if (delegated.handled) result = delegated.result as typeof result;
     else {
-      const connected = typeof engine === 'function' ? await engine() : engine;
+      const connected = delegated.engine;
       const { operations } = await import('../core/operations.ts');
       const op = operations.find(candidate => candidate.name === 'takes_rebuild')!;
       result = await op.handler({ engine: connected, config: config ?? { engine: 'pglite' }, remote: false,

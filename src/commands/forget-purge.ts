@@ -57,9 +57,12 @@ function invoker(engine: BrainEngine | (() => Promise<BrainEngine>), source: str
     const { maybeDelegateLocalOperation } = await import('../core/persistence/local-client.ts');
     const { getCliOptions } = await import('../core/cli-options.ts');
     const cli = getCliOptions();
-    const delegated = await maybeDelegateLocalOperation('purge_fact', params, cfg, { brain: cli.brain, source, timeoutMs: cli.timeoutMs ?? undefined });
+    const { delegateOrConnectForWrite } = await import('./persistence-delegate.ts');
+    const delegated = await delegateOrConnectForWrite(engine, () => maybeDelegateLocalOperation('purge_fact', params, cfg, {
+      brain: cli.brain, source, timeoutMs: cli.timeoutMs ?? undefined,
+    }));
     if (delegated.handled) return delegated.result as Record<string, unknown>;
-    const connected = typeof engine === 'function' ? await engine() : engine;
+    const connected = delegated.engine;
     const sourceId = await resolveSourceId(connected, source);
     const { operations } = await import('../core/operations.ts');
     const op = operations.find(o => o.name === 'purge_fact')!;

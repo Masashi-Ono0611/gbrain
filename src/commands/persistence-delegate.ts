@@ -4,7 +4,8 @@ import type { GBrainConfig } from '../core/config.ts';
 import type { EngineConnectOptions } from '../core/engine-connect.ts';
 import { OperationError } from '../core/ops/contract.ts';
 import { finishCliTeardown, noteRenderedErrorCode, setCliExitVerdict, writeStdoutFinal } from '../core/cli-force-exit.ts';
-import { maybeDelegateLocalOperation } from '../core/persistence/local-client.ts';
+import { maybeDelegateLocalOperation, type LocalDelegationResult } from '../core/persistence/local-client.ts';
+import { LiveServeLockError } from '../core/pglite-lock.ts';
 import { isPersistenceIpcMutation, PersistenceIpcTransportError } from '../core/persistence/ipc.ts';
 import { DEFAULT_READ_WALLCLOCK_MS } from '../core/cli-socket/protocol.ts';
 import { RemoteMcpError } from '../core/remote-mcp-error.ts';
@@ -93,6 +94,24 @@ async function printDelegatedRoom(operation: string, delegated: { result: unknow
   if (params.json !== true) process.stderr.write(roomCli.roomSummaryLine(marked.meta));
   if ((marked.result as { status?: unknown } | null)?.status === 'error') setCliExitVerdict(1);
   return true;
+}
+
+/** Choose the writer before executing the operation. Only a failed engine open is safe to hand off. */
+export async function delegateOrConnectForWrite(
+  engine: BrainEngine | (() => Promise<BrainEngine>),
+  delegate: () => Promise<LocalDelegationResult>,
+): Promise<{ handled: true; result: unknown } | { handled: false; engine: BrainEngine }> {
+  const delegated = await delegate();
+  if (delegated.handled) return delegated;
+  if (typeof engine !== 'function') return { handled: false, engine };
+  try {
+    return { handled: false, engine: await engine() };
+  } catch (error) {
+    if (!(error instanceof LiveServeLockError) || getCliOptions().as !== undefined || process.env.GBRAIN_ENFORCED_MEMBER !== undefined) throw error;
+    const owner = await delegate();
+    if (owner.handled) return owner;
+    throw error;
+  }
 }
 
 export async function runDeferredPersistenceCommand(
