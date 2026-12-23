@@ -528,6 +528,7 @@ function removedSummary(dates: string[]): TimelineRowsRemoved | null {
 export async function timelineRowsToRemove(engine: BrainEngine, body: CanonicalBody, prior: PageSnapshot, slug: string,
   writer: ProjectionWriter, policy?: TimelineWritePolicy): Promise<TimelineRowsRemoved | null> {
   const rows = await storedTimeline(engine, prior.page.id);
+  if (!rows.length) return null;
   const { pinned } = await classifyTimeline(engine, rows, body, (await priorView(engine, prior.page, slug, rows)).rows, slug, writer, policy);
   return removedSummary(pinned.filter(row => row.action === 'delete' && (row.state === 'removed' || row.state === 'removed_marked')).map(row => row.date));
 }
@@ -580,8 +581,8 @@ export async function assertTimelineRowsShown(tx: BrainEngine, rows: readonly nu
 export async function materializeTimeline(engine: BrainEngine, body: CanonicalBody, slug: string,
   prior: PageSnapshot | null, writer: ProjectionWriter, policy?: TimelineWritePolicy): Promise<TimelineMaterialization> {
   const timelineText = body.timeline ?? '';
-  if (!prior) return { timeline: timelineText, materialized: 0, unrenderable: 0, rows: [] };
-  const rows = await storedTimeline(engine, prior.page.id);
+  const rows = prior ? await storedTimeline(engine, prior.page.id) : [];
+  if (!prior || !rows.length) return { timeline: timelineText, materialized: 0, unrenderable: 0, rows: [] };
   const { pinned } = await classifyTimeline(engine, rows, body, (await priorView(engine, prior.page, slug, rows)).rows, slug, writer, policy);
   const blocks: string[] = [], written: number[] = [];
   const seen = new Set<string>();
