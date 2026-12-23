@@ -9241,12 +9241,22 @@ var init_activation = __esm(() => {
 var init_model_id = () => {};
 
 // src/core/ai/errors.ts
-var CONTENT_POLICY_400_CODES, PER_ITEM_HTTP_STATUSES, BILLING_ERROR_CODES, UNBILLED_REJECTION_PROVIDERS;
+var CONTENT_POLICY_400_CODES, PER_ITEM_HTTP_STATUSES, BILLING_ERROR, BILLING_MESSAGE_RE, UNBILLED_REJECTION_PROVIDERS;
 var init_errors = __esm(() => {
   init_model_id();
   CONTENT_POLICY_400_CODES = new Set(["invalid_prompt", "content_policy_violation", "content_filter", "ResponsibleAIPolicyViolation"]);
   PER_ITEM_HTTP_STATUSES = new Set([400, 408, 413, 422]);
-  BILLING_ERROR_CODES = new Set(["insufficient_quota", "credit_balance_exhausted", "billing_not_active"]);
+  BILLING_ERROR = {
+    message: /insufficient_quota|quota exceeded|exceeded your (?:current )?quota|credit balance is too low|no credits remaining|spend limit|billing_not_active|billing hard limit|payment required|\byou have reached your (?:specified (?:workspace )?)?API usage limits\b/i,
+    codes: new Set([
+      "insufficient_quota",
+      "credit_balance_exhausted",
+      "billing_not_active",
+      "blocked_api_access",
+      "exceeded_current_quota_error"
+    ])
+  };
+  BILLING_MESSAGE_RE = BILLING_ERROR.message;
   UNBILLED_REJECTION_PROVIDERS = new Set(["google"]);
 });
 

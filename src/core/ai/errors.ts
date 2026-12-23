@@ -298,17 +298,21 @@ const PER_ITEM_HTTP_STATUSES = new Set([400, 408, 413, 422]);
 // EMBEDDING_QUOTA regex (which matches bare /billing/): a global-error hit
 // halts an entire cycle phase, so a stray word inside a raw-output slice
 // must not trip it. Only specific provider phrasings qualify.
-export const BILLING_MESSAGE_RE =
-  /insufficient_quota|quota exceeded|exceeded your (?:current )?quota|credit balance is too low|no credits remaining|spend limit|billing_not_active|billing hard limit|payment required/i;
-// #8385: the provider's structured error type or code, read from a parsed
-// response body, so a 429 whose message names no billing phrase still halts.
-const BILLING_ERROR_CODES = new Set(['insufficient_quota', 'credit_balance_exhausted', 'billing_not_active']);
+const BILLING_ERROR = {
+  message: /insufficient_quota|quota exceeded|exceeded your (?:current )?quota|credit balance is too low|no credits remaining|spend limit|billing_not_active|billing hard limit|payment required|\byou have reached your (?:specified (?:workspace )?)?API usage limits\b/i,
+  // A structured type or code can identify a spend limit even with a generic message.
+  codes: new Set([
+    'insufficient_quota', 'credit_balance_exhausted', 'billing_not_active',
+    'blocked_api_access', 'exceeded_current_quota_error',
+  ]),
+};
+export const BILLING_MESSAGE_RE = BILLING_ERROR.message;
 
 function billingErrorBody(responseBody: unknown): boolean {
   if (typeof responseBody !== 'string') return false;
   try {
     const error = JSON.parse(responseBody)?.error;
-    return [error?.type, error?.code].some(v => typeof v === 'string' && BILLING_ERROR_CODES.has(v));
+    return [error?.type, error?.code].some(v => typeof v === 'string' && BILLING_ERROR.codes.has(v));
   } catch {
     return false;
   }
