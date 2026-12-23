@@ -277,32 +277,41 @@ export async function runGraphQuery(engine: BrainEngine, argv: string[]) {
 
 /** Render the GraphPath[] as an indented tree rooted at the given slug. */
 function printTree(rootSlug: string, paths: GraphPath[], direction: 'in' | 'out' | 'both') {
-  // Build adjacency: for direction='out' the root is a from_slug; for 'in' the
-  // root is a to_slug; for 'both' the root could be either.
-  // Group by parent (from_slug for 'out', to_slug for 'in').
+  // In a bidirectional walk either endpoint can be the parent. Use the
+  // returned edge depth so a deeper branch cannot claim a root-level edge.
+  const parentKey = (slug: string, depth: number) => direction === 'both' ? `${depth}:${slug}` : slug;
   const byParent = new Map<string, GraphPath[]>();
-  for (const p of paths) {
-    const parent = direction === 'in' ? p.to_slug : p.from_slug;
-    const list = byParent.get(parent) ?? [];
-    list.push(p);
-    byParent.set(parent, list);
+  function add(parent: string, path: GraphPath) {
+    const key = parentKey(parent, path.depth);
+    const list = byParent.get(key) ?? [];
+    list.push(path);
+    byParent.set(key, list);
+  }
+  for (const path of paths) {
+    if (direction !== 'in') add(path.from_slug, path);
+    if (direction !== 'out') add(path.to_slug, path);
   }
 
-  function walk(parent: string, indent: number, seen: Set<string>) {
-    if (seen.has(parent)) return;
-    seen.add(parent);
-    const children = byParent.get(parent) ?? [];
+  const printed = new Set<GraphPath>();
+  function walk(parent: string, indent: number) {
+    const key = parentKey(parent, indent + 1);
+    const children = byParent.get(key);
+    if (!children) return;
+    byParent.delete(key);
     children.sort((a, b) => a.depth - b.depth || a.to_slug.localeCompare(b.to_slug));
     for (const c of children) {
-      const next = direction === 'in' ? c.from_slug : c.to_slug;
-      const arrow = direction === 'in' ? '<-' : '--';
-      const tail = direction === 'in' ? '--' : '->';
+      if (printed.has(c)) continue;
+      printed.add(c);
+      const incoming = direction === 'in' || (direction === 'both' && c.from_slug !== parent);
+      const next = incoming ? c.from_slug : c.to_slug;
+      const arrow = incoming ? '<-' : '--';
+      const tail = incoming ? '--' : '->';
       console.log(`${'  '.repeat(indent + 1)}${arrow}${c.link_type}${tail} ${next} (depth ${c.depth})`);
-      walk(next, indent + 1, seen);
+      walk(next, indent + 1);
     }
   }
 
-  walk(rootSlug, 0, new Set());
+  walk(rootSlug, 0);
 }
 
 type ChainResponse = {
