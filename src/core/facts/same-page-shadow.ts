@@ -1,9 +1,9 @@
 /**
  * #6333 shadow counter, shared by both fact writers. The unmanaged backstop
  * counts `would_dedup_same_page` inline (its candidate loop already holds the
- * nearest row); the managed preparer (`facts-prepare.ts`) scores its
+ * ranked candidates); the managed preparer (`facts-prepare.ts`) scores its
  * candidate through `decideSingleFact`, which exposes a candidate only on a
- * duplicate verdict, so the mirror re-reads the nearest live candidate here.
+ * duplicate verdict, so the mirror re-reads the bounded candidate set here.
  * The counter measures; it never drops a fact (see capture-dedup.ts).
  */
 import type { BrainEngine, FactAttribution, FactVisibility } from '../engine.ts';
@@ -23,8 +23,8 @@ export interface SamePageShadowFact {
 }
 
 /**
- * The entity's nearest live candidate under the fact's visibility when the
- * same-page rule would have called the fact a rewording of it, else null.
+ * The nearest candidate in the entity's live candidate set that qualifies
+ * as a same-page rewording, or null when none qualifies.
  * The candidate pool and the visibility/expiry filters match
  * `decideSingleFact`'s cosine pass; the fence-page check it adds is for
  * supersession and does not apply to a measurement.
@@ -38,16 +38,19 @@ export async function samePageRewording(
 ): Promise<{ id: number; score: number } | null> {
   if (!embedding || !fact.entity_slug || !fact.source_session) return null;
   const candidates = await listSupersessionCandidates(engine, sourceId, fact.entity_slug, fact.fact, embedding, fact.embedding_model, undefined, fact.attributed_to ?? null, { excludeMemberPages: true });
-  let top: { row: typeof candidates[number]; score: number } | null = null;
+  const scored: Array<{ row: typeof candidates[number]; score: number }> = [];
   for (const row of candidates) {
     if (!row.embedding || row.expired_at || row.visibility !== fact.visibility) continue;
-    const score = cosineSimilarity(embedding, row.embedding);
-    if (!top || score > top.score) top = { row, score };
+    scored.push({ row, score: cosineSimilarity(embedding, row.embedding) });
   }
-  if (!top) return null;
+  if (!scored.length) return null;
+  scored.sort((a, b) => b.score - a.score);
   const mode = opts?.vetoMode ?? await readDedupVetoMode(engine);
-  if (!wouldDedupSamePage({ source: fact.source, sessionId: fact.source_session, visibility: fact.visibility }, top.row, top.score, fact.fact, { mode, onVeto: opts?.onVeto })) return null;
-  return { id: top.row.id, score: top.score };
+  const ctx = { source: fact.source, sessionId: fact.source_session, visibility: fact.visibility };
+  for (const { row, score } of scored) {
+    if (wouldDedupSamePage(ctx, row, score, fact.fact, { mode, onVeto: opts?.onVeto })) return { id: row.id, score };
+  }
+  return null;
 }
 
 /** The one stderr spelling of a counted rewording; the evidence line the measurement collects. */
