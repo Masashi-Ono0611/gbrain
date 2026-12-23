@@ -21,6 +21,7 @@
 
 import type { BrainEngine } from '../engine.ts';
 import type { GBrainConfig } from '../config.ts';
+import { edgeTrimSql } from '../edge-whitespace.ts';
 import { rethrowCapabilityRefusal } from '../engine-capability-refusal.ts';
 import type { AgentNoiseScrubberMode } from '../transcripts/agent-noise-scrubber.ts';
 
@@ -171,14 +172,16 @@ export async function resolveNoiseScrubberConfig(
 
 /** Shared SQL predicate excluding OpenClaw cron pages skipped by policy (matches detectOpenClawCronPage + normalizeCronJobSlug). */
 export function cronExcludedPageSql(alias: string, excludeParam: string, allowJobsParam: string): string {
-  const normCronJob = `trim(both '-' from regexp_replace(regexp_replace(lower(trim(coalesce(${alias}.frontmatter->'transcript_archive'->>'cron_job', ''))), '[^a-z0-9._-]+', '-', 'g'), '-+', '-', 'g'))`;
-  const slugLabel = `coalesce(lower((regexp_match(${alias}.slug, '^conversations/openclaw/[0-9]{4}-[0-9]{2}-[0-9]{2}/cron-([^/]+?)-[0-9a-f]{8}(?:-p[0-9]+)?$'))[1]), '')`;
-  return `(NOT ${excludeParam}::boolean OR NOT (
-    ${alias}.frontmatter->'transcript_archive'->>'harness' = 'openclaw'
-    AND (${alias}.frontmatter->'transcript_archive'->>'cron_job' IS NOT NULL OR ${alias}.slug ~ '^conversations/openclaw/[0-9]{4}-[0-9]{2}-[0-9]{2}/cron-[^/]+-[0-9a-f]{8}(-p[0-9]+)?$')
-    AND NOT (
-      (${normCronJob} <> '' AND ${normCronJob} = ANY(${allowJobsParam}::text[]))
-      OR (${alias}.frontmatter->'transcript_archive'->>'cron_job' IS NULL AND char_length(${slugLabel}) BETWEEN 1 AND 22 AND ${slugLabel} = ANY(${allowJobsParam}::text[]))
-    )
-  ))`;
+  const archive = `${alias}.frontmatter->'transcript_archive'`;
+  const marker = `${archive}->'cron_job'`;
+  const name = `${archive}->>'cron_job'`;
+  const slugLabel = `(regexp_match(${alias}.slug, '^conversations/openclaw/[0-9]{4}-[0-9]{2}-[0-9]{2}/cron-([^/]+?)-[0-9a-f]{8}(?:-p[0-9]+)?$', 'i'))[1]`;
+  const allowed = (value: string) =>
+    `trim(both '-' from regexp_replace(regexp_replace(lower(${value}), '[^a-z0-9._-]+', '-', 'g'), '-+', '-', 'g')) = ANY(${allowJobsParam}::text[])`;
+  return `(NOT ${excludeParam}::boolean OR CASE
+    WHEN ${archive}->>'harness' IS DISTINCT FROM 'openclaw' THEN true
+    WHEN jsonb_typeof(${marker}) = 'string' AND ${edgeTrimSql(name)} <> '' THEN ${allowed(name)}
+    WHEN ${slugLabel} IS NOT NULL THEN char_length(${slugLabel}) < 23 AND ${allowed(slugLabel)}
+    ELSE ${marker} IS DISTINCT FROM 'true'::jsonb
+  END)`;
 }

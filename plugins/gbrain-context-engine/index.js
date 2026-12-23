@@ -27164,6 +27164,7 @@ var init_ttl_parse = __esm(() => {
 // src/core/facts/noise-scrubber-config.ts
 var AGENT_NOISE_SCRUBBER_KEY = "facts.agent_noise_scrubber", EXTRACT_CRON_JOBS_KEY = "facts.extract_cron_jobs", NOISE_SCRUBBER_DUAL_PLANE_KEYS;
 var init_noise_scrubber_config = __esm(() => {
+  init_edge_whitespace();
   NOISE_SCRUBBER_DUAL_PLANE_KEYS = new Set([
     AGENT_NOISE_SCRUBBER_KEY,
     EXTRACT_CRON_JOBS_KEY
