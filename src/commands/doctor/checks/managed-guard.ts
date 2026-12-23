@@ -56,7 +56,10 @@ export async function checkManagedGuardSchemaDrift(engine: BrainEngine): Promise
   try {
     const rows = await engine.executeRaw<{ table_name: string; column_name: string; is_nullable: string; column_default: string | null; is_identity: string | null; is_generated: string | null }>(
       `SELECT table_name,column_name,is_nullable,column_default,is_identity,is_generated FROM information_schema.columns
-       WHERE table_schema=current_schema() AND table_name=ANY($1::text[]) ORDER BY table_name,ordinal_position`, [[...GUARDED_TABLES]]);
+       JOIN pg_catalog.pg_namespace n ON n.nspname = table_schema
+       JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = table_name
+       WHERE table_name = ANY($1::text[]) AND pg_catalog.pg_table_is_visible(c.oid)
+       ORDER BY table_name,ordinal_position`, [[...GUARDED_TABLES]]);
     const columns = rows.filter(row => !GUARDED_TABLE_COLUMNS[row.table_name]?.includes(row.column_name)).map(row => {
       const column = `${row.table_name}.${row.column_name}`;
       if (row.is_nullable === 'NO' && row.column_default === null && row.is_identity !== 'YES' && (row.is_generated ?? 'NEVER') === 'NEVER') {
