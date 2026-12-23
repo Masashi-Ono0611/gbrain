@@ -141,6 +141,11 @@ export function resolveBrainId(
   return HOST_BRAIN_ID;
 }
 
+/** The brain selected for this CLI invocation, including the global --brain option. */
+export function resolveCliBrainId(): string {
+  return resolveBrainId(getCliOptions().brain);
+}
+
 /** Exposed for tests. */
 /**
  * A1 explicit routing for a recovery command: `--brain <id>` naming the brain
@@ -150,7 +155,7 @@ export function resolveBrainId(
  */
 export function brainRoutingArgs(): string[] {
   try {
-    return ['--brain', resolveBrainId(getCliOptions().brain)];
+    return ['--brain', resolveCliBrainId()];
   } catch {
     return [];
   }

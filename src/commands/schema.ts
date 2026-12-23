@@ -55,6 +55,7 @@ import {
 import type { SchemaPackManifest, PackPrimitive } from '../core/schema-pack/manifest-v1.ts';
 import { PACK_PRIMITIVES } from '../core/schema-pack/manifest-v1.ts';
 import { bundledPackPath } from '../core/schema-pack/bundled-assets.ts';
+import { resolveCliBrainId } from '../core/brain-resolver.ts';
 import { gbrainPath, loadConfig, configPath, toEngineConfig, isThinClient, type GBrainConfig } from '../core/config.ts';
 import { opError } from '../core/ops/contract.ts';
 import { readDbSchemaPack } from '../core/schema-pack/best-effort.ts';
@@ -71,6 +72,14 @@ export function printUsage(): void {
 export async function runSchema(args: string[]): Promise<void> {
   if (subcommandHelpRequested(args, ROUTERS.schema)) return printHelp();
   const sub = args[0] as (typeof SCHEMA_SUBCOMMANDS)[number] | undefined;
+  if (sub === 'use' || sub === 'downgrade') {
+    const brain = resolveCliBrainId();
+    if (brain !== 'host') {
+      throw opError('invalid_params',
+        `schema ${sub} writes the host's schema pack setting, but brain "${brain}" is selected.`,
+        `To set the pack for that brain, use gbrain --brain ${brain} config set schema_pack <pack-name>.`);
+    }
+  }
   switch (sub) {
     case 'active':   return runActive(args.slice(1));
     case 'list':     return runList(args.slice(1));
