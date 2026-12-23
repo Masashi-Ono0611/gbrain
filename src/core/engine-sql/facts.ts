@@ -628,22 +628,30 @@ export async function findCandidateDuplicates(
     if (opts?.embedding) {
       if (!opts.embeddingModel) return [];
       const lit = toPgVectorLiteral(opts.embedding);
+      // Sort narrow keys by exact distance (+ 0 keeps the approximate index out).
+      // The OFFSET fences keep policy checks on the ordered id lookups, so LIMIT
+      // can stop at k eligible rows even when the nearest rows are hidden.
       const rows = (await exec.run<FactRowSqlShape>(sqlFragment`
-        WITH candidates AS MATERIALIZED (
-          SELECT * FROM facts
+        SELECT eligible.* FROM (
+          SELECT id, (embedding <=> ${trustedSql(vectorLiteralSql(lit, '::vector'))}) + 0 AS distance
+          FROM facts
           WHERE source_id = ${source_id}
             AND entity_slug = ${entitySlug}
             AND expired_at IS NULL
             AND (valid_until IS NULL OR valid_until > now())
-            AND ${trustedSql(projectionEligibleSql('facts', 'facts', undefined))}
             AND embedding IS NOT NULL
             AND embedding_model=${opts.embeddingModel} AND embedded_text_hash=md5(fact)
             AND vector_dims(embedding)=${opts.embedding.length}
             AND source != ALL(${AUDIT_ROW_SOURCES}::text[])
             ${speaker}${members}
-        )
-        SELECT * FROM candidates
-        ORDER BY embedding <=> ${trustedSql(vectorLiteralSql(lit, '::vector'))}
+          ORDER BY distance, id OFFSET 0
+        ) ranked
+        CROSS JOIN LATERAL (
+          SELECT * FROM facts WHERE id = ranked.id
+            AND ${trustedSql(projectionEligibleSql('facts', 'facts', undefined))}
+          OFFSET 0
+        ) eligible
+        ORDER BY ranked.distance, ranked.id
         LIMIT ${k}
       `)).rows;
       return rows.map(rowToFact);
