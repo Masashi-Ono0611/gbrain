@@ -1015,23 +1015,19 @@ export class MinionWorker extends EventEmitter {
         // Route through MinionQueue.cancelJob so parent jobs in waiting-children
         // see the cancellation and roll up correctly. A direct status='cancelled'
         // UPDATE strands parents forever (no inbox, no dependency resolution).
-        // Release our lock first so cancelJob's descendant walk sees a clean state.
-        await this.engine.executeRaw(
-          `UPDATE minion_jobs SET lock_token = NULL, lock_until = NULL, updated_at = now()
-           WHERE id = $1 AND lock_token = $2`,
-          [job.id, lockToken],
-        );
         try {
-          await this.queue.cancelJob(job.id);
+          if (!await this.queue.cancelJob(job.id, { lockToken })) return;
         } catch {
           // cancelJob best-effort — if the parent rollup path errors, we still
           // want the job out of 'active' rather than re-claimed on next tick.
-          await this.engine.executeRaw(
+          const rows = await this.engine.executeRaw(
             `UPDATE minion_jobs
-             SET status = 'cancelled', error_text = 'skipped_quiet_hours', updated_at = now()
-             WHERE id = $1 AND status NOT IN ('completed','failed','dead','cancelled')`,
-            [job.id],
+             SET status = 'cancelled', error_text = 'skipped_quiet_hours', updated_at = now(),
+                 lock_token = NULL, lock_until = NULL
+             WHERE id = $1 AND status = 'active' AND lock_token = $2 RETURNING id`,
+            [job.id, lockToken],
           );
+          if (!rows.length) return;
         }
         console.log(`Quiet-hours skip: ${job.name} (id=${job.id})`);
       } else {

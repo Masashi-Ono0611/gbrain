@@ -485,7 +485,7 @@ export class MinionQueue {
    *
    * Returns the *root* (the job matching id), not an arbitrary descendant.
    */
-  async cancelJob(id: number, opts?: { owner?: JobOwner; ownerClientId?: string; ownerActor?: JobActor }): Promise<MinionJob | null> {
+  async cancelJob(id: number, opts?: { owner?: JobOwner; ownerClientId?: string; ownerActor?: JobActor; lockToken?: string }): Promise<MinionJob | null> {
     const cancelled = await this.cancelJobs([id], { rootStatuses: NON_TERMINAL_STATUSES, ...opts });
     const root = cancelled.find(j => j.id === id);
     return root ?? null;
@@ -748,29 +748,30 @@ export class MinionQueue {
    * every surface keyed on a reason prefix (jobs stats, doctor) would
    * silently report zero without this parameter.
    */
-  async cancelJobs(ids: number[], opts?: { reason?: string; rootStatuses?: MinionJobStatus[]; owner?: JobOwner; ownerClientId?: string; ownerActor?: JobActor }): Promise<MinionJob[]> {
+  async cancelJobs(ids: number[], opts?: { reason?: string; rootStatuses?: MinionJobStatus[]; owner?: JobOwner; ownerClientId?: string; ownerActor?: JobActor; lockToken?: string }): Promise<MinionJob[]> {
     if (ids.length === 0) return [];
-    // opts.rootStatuses re-checks each ROOT id's status ATOMICALLY inside the
-    // cancel UPDATE's CTE seed. The waiting-TTL sweep passes ['waiting'] to
-    // close its SELECT→cancel race: claim() and the sweep both target the
-    // oldest waiting rows, so without this a job claimed between the sweep's
-    // SELECT and this UPDATE would be cancelled while ACTIVE (lock_token
-    // NULLed under the running handler). Operator cancels omit it — killing
-    // an active job is exactly what `jobs cancel` means.
-    //
+    // The waiting-TTL sweep restricts roots to jobs still waiting at cancellation time,
+    // because a worker may have claimed one since selection. Operator cancels can target active jobs.
     // opts.owner (#4098, GST-4010) fences the CTE SEED on jobOwnedSql: a fenced remote caller can cancel only roots it
     // owns; the older ownerClientId / ownerActor pair still fences, as that OAuth client. Descendants of an owned root
     // cascade regardless of their own data payload: the recursion follows the owned root, the delegating agent's job tree.
     const rootStatuses = opts?.rootStatuses ?? null;
     const owner: JobOwner | undefined = opts?.owner ?? (opts?.ownerClientId
       ? { principal: { kind: 'oauth_client', id: opts.ownerClientId }, clientId: opts.ownerClientId, actor: opts.ownerActor ?? NO_JOB_ACTOR } : undefined);
+    const params = [ids, opts?.reason ?? null, rootStatuses, ...(owner ? jobOwnerParams(owner) : [])];
+    // Hold the worker's root through the cascade so a reclaim cannot race the lease check.
+    const claimGuard = opts?.lockToken === undefined ? ''
+      : `AND status = 'active' AND lock_token = $${params.push(opts.lockToken)} FOR UPDATE`;
     return this.engine.transaction(async (tx) => {
       const rows = await tx.executeRaw<Record<string, unknown>>(
-        `WITH RECURSIVE descendants AS (
-          SELECT id, 0 AS d FROM minion_jobs
+        `WITH RECURSIVE roots AS (
+          SELECT id FROM minion_jobs
            WHERE id = ANY($1::int[])
              AND ($3::text[] IS NULL OR status = ANY($3::text[]))
              ${owner ? `AND ${jobOwnedSql(4)}` : ''}
+             ${claimGuard}
+        ), descendants AS (
+          SELECT id, 0 AS d FROM roots
           UNION ALL
           SELECT m.id, descendants.d + 1
             FROM minion_jobs m
@@ -792,7 +793,7 @@ export class MinionQueue {
          WHERE id IN (SELECT id FROM descendants)
            AND status IN ('waiting','active','delayed','waiting-children','paused')
          RETURNING *`,
-        [ids, opts?.reason ?? null, rootStatuses, ...(owner ? jobOwnerParams(owner) : [])]
+        params
       );
       if (rows.length === 0) return [];
       await interruptBackfills(tx, rows);

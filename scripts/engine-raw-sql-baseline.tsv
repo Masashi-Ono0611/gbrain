@@ -669,7 +669,7 @@ src/core/minions/tools/read-budget.ts	execute_raw	1
 src/core/minions/transcript.ts	execute_raw	2
 src/core/minions/watchdog-attribution.ts	execute_raw	5
 src/core/minions/worker-shutdown.ts	execute_raw	1
-src/core/minions/worker.ts	execute_raw	7
+src/core/minions/worker.ts	execute_raw	6
 src/core/multi-source-drift.ts	execute_raw	1
 src/core/notifier/nudge.ts	execute_raw	1
 src/core/notifier/resident.ts	execute_raw	3
