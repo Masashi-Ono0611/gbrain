@@ -426,6 +426,7 @@ const OVERWRITE_CANDIDATES_SQL = `SELECT v.id AS version_id, v.page_id, p.source
       AND s.state = 'committed' AND s.operation = 'submit_job' AND s.source_id = p.source_id AND (s.intent->>'kind' = 'managed_sync_import'
   OR (s.intent IS NULL AND s.outcome->>'imported_file' = 'true' AND NOT (s.outcome ? 'connector_database')))
       AND w.state = 'committed' AND w.source_id = p.source_id AND NOT (w.operation = 'submit_job' AND COALESCE(w.outcome->>'imported_file', '') = 'true')
+      AND NOT (COALESCE(w.outcome, '{}'::jsonb) ? 'file_repaired')
       AND (w.outcome->'persistence'->>'mode' = 'database'
         OR (NOT (COALESCE(w.outcome, '{}'::jsonb) ? 'persistence') AND COALESCE(w.outcome->'write_through'->>'written', 'false') <> 'true'))
       AND COALESCE(w.outcome->'write_through'->>'skipped', '') <> 'mirror_read_only' AND COALESCE(w.outcome->>'storage', '') <> 'database_only'

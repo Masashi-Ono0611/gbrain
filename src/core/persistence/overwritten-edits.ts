@@ -10,7 +10,8 @@
  * - the archiving request is a managed-sync import: intent kind `managed_sync_import`, or, once receipt compaction nulled
  *   the intent, operation `submit_job` with `outcome.imported_file` and no `outcome.connector_database`;
  * - the lost revision's writer published no file: its committed receipt says `outcome.persistence.mode = 'database'`
- *   (coordinator.ts `decoratePublicationOutcome`), it is not itself an import, no `git` effect carries that revision, and
+ *   (coordinator.ts `decoratePublicationOutcome`), it is neither a sync import nor a managed file repair
+ *   (`file_repaired` is false when the file already held the imported bytes), no `git` effect carries that revision, and
  *   it was not a read-only mirror write (upstream wins there by design);
  * - the import replaced it with different content: the import's own revision (its version row, or the live page) differs
  *   from the lost one (`contentCanonical` digest), and no later revision of the page holds the lost content again.
@@ -97,6 +98,7 @@ export async function scanOverwrittenEdits(engine: Pick<BrainEngine, 'executeRaw
     WHERE p.source_id = $1 AND p.deleted_at IS NULL AND ($3::text[] IS NULL OR p.slug = ANY($3::text[]))
       AND s.state = 'committed' AND s.operation = 'submit_job' AND s.source_id = p.source_id AND ${MANAGED_IMPORT('s')}
       AND w.state = 'committed' AND w.source_id = p.source_id AND NOT (w.operation = 'submit_job' AND COALESCE(w.outcome->>'imported_file', '') = 'true')
+      AND NOT (COALESCE(w.outcome, '{}'::jsonb) ? 'file_repaired')
       AND (w.outcome->'persistence'->>'mode' = 'database'
         OR (NOT (COALESCE(w.outcome, '{}'::jsonb) ? 'persistence') AND COALESCE(w.outcome->'write_through'->>'written', 'false') <> 'true'))
       AND COALESCE(w.outcome->'write_through'->>'skipped', '') <> 'mirror_read_only' AND COALESCE(w.outcome->>'storage', '') <> 'database_only'

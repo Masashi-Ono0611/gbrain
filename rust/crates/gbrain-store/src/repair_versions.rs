@@ -473,6 +473,7 @@ fn database_write(w: &RequestRecord, source_id: &str) -> bool {
     w.state == "committed"
         && w.source_id == source_id
         && !(w.operation == "submit_job" && imported)
+        && !outcome.is_some_and(|o| o.get("file_repaired").is_some())
         && (mode.as_deref() == Some("database")
             || (!has_persistence
                 && text("/write_through/written").unwrap_or_else(|| "false".into()) != "true"))
