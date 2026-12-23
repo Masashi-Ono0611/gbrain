@@ -828,7 +828,7 @@ async function runPublish(d: Resolved, s: Session, opts: ExposeOptions): Promise
     const before = beforeRead.view;
     const ours = findProxiedHandler(before, opts.port);
     const foreign = findRootHandlers(before).filter(h => h.proxyPort !== opts.port);
-    const claimed = existing !== null && foreign.some(h => h.proxyPort === existing.port);
+    const claimed = existing && (existing.tailscale.binary || existing.tailscale.dns_name) && foreign.some(h => h.proxyPort === existing.port);
     const foregroundForeign = foreign.filter(h => h.foreground);
     if (foreign.length > 0 && !claimed && (!opts.force || foregroundForeign.length > 0)) {
       const desc = foreign.map(describeHandler).join(', ');
