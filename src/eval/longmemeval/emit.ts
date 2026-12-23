@@ -15,7 +15,7 @@
  */
 
 import { closeSync, existsSync, openSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { buildMetricGlossaryMeta } from '../../core/eval/metric-glossary.ts';
 import type { SearchMode } from '../../core/search/mode.ts';
 import type { ByTypeSummaryV2, MemScoreSummary, RecallBucket } from './metrics.ts';
@@ -25,6 +25,12 @@ import { redactSecrets } from './run-config.ts';
 export interface JsonlEmitter {
   emit(obj: object): void;
   close(): void;
+}
+
+// Atomic rewrites must rename over the same file that open/read would reach.
+// Native realpath follows a directory symlink before traversing a subsequent '..'.
+function rewriteTarget(outputPath: string): string {
+  return existsSync(outputPath) ? realpathSync.native(outputPath) : outputPath;
 }
 
 /**
@@ -94,7 +100,7 @@ export function compactJsonlByQuestionId(outputPath: string): { rows: number; su
     }
     passthrough.push(line);
   }
-  const target = existsSync(outputPath) ? realpathSync(outputPath) : outputPath;
+  const target = rewriteTarget(outputPath);
   const out = [...passthrough, ...order.map((id) => latest.get(id)!)];
   const tmp = `${target}.compact.tmp`;
   writeFileSync(tmp, out.length > 0 ? out.join('\n') + '\n' : '', 'utf8');
@@ -136,7 +142,7 @@ export function emitByTypeSummary(outputPath: string | undefined, summary: ByTyp
     kept.push(line);
   }
   kept.push(json);
-  const target = existsSync(outputPath) ? realpathSync(outputPath) : outputPath;
+  const target = rewriteTarget(outputPath);
   const tmp = `${target}.summary.tmp`;
   writeFileSync(tmp, kept.join('\n') + '\n', 'utf8');
   renameSync(tmp, target);
@@ -148,21 +154,17 @@ export function emitByTypeSummary(outputPath: string | undefined, summary: ByTyp
  */
 export function sameOutputFile(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
-  const ra = resolve(a);
-  const rb = resolve(b);
-  if (ra === rb) return true;
+  if (a === b) return true;
   try {
-    if (existsSync(ra) && existsSync(rb)) {
-      const sa = statSync(ra);
-      const sb = statSync(rb);
+    const sa = statSync(a, { throwIfNoEntry: false });
+    const sb = statSync(b, { throwIfNoEntry: false });
+    if (sa && sb) {
       if (sa.dev === sb.dev && sa.ino === sb.ino && sa.ino !== 0) return true;
-      if (realpathSync(ra) === realpathSync(rb)) return true;
+      return realpathSync.native(a) === realpathSync.native(b);
     }
-    const da = dirname(ra);
-    const db = dirname(rb);
-    if (existsSync(da) && existsSync(db)) {
-      if (join(realpathSync(da), basename(ra)) === join(realpathSync(db), basename(rb))) return true;
-    }
+    // A new output has no inode yet. Compare its name in the physical parent.
+    return !sa && !sb && basename(a) === basename(b) &&
+      realpathSync.native(dirname(a)) === realpathSync.native(dirname(b));
   } catch (err: unknown) {
     // silent-read-ok: missing or inaccessible stat/realpath target simply cannot match an existing file
     const code = (err as { code?: unknown })?.code;
@@ -180,7 +182,7 @@ export function copyPriorQuestionRows(outputPath: string, rows: ReadonlyArray<Re
     if (json.includes('\r')) throw new Error('CRLF in JSONL emit (corrupt input)');
     lines.push(json);
   }
-  const target = existsSync(outputPath) ? realpathSync(outputPath) : outputPath;
+  const target = rewriteTarget(outputPath);
   const tmp = `${target}.copy.tmp`;
   writeFileSync(tmp, lines.length > 0 ? lines.join('\n') + '\n' : '', 'utf8');
   renameSync(tmp, target);
