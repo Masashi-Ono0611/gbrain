@@ -12,6 +12,7 @@ import { gbrainPath as gbrainHomePath, loadConfig, loadConfigFileOnly } from '..
 import { join } from 'path';
 import { loadPreferences } from '../core/preferences.ts';
 import { registerCleanup } from '../core/process-cleanup.ts';
+import { opError } from '../core/ops/contract.ts';
 import { dispatchAutopilotTick, sleepWatchingHeads } from './autopilot-dispatch.ts';
 import { readTickHealth } from './autopilot-health.ts';
 import type { BrainHealth } from '../core/types.ts';
@@ -404,7 +405,7 @@ export async function runAutopilotDaemon(engine: BrainEngine, args: string[]): P
   }
 }
 
-/** Take the single-instance lock file (#14): exit when a live holder owns it, take over a stale one. Best-effort. */
+/** Record this daemon's PID before starting work unless the lock is on a read-only filesystem. */
 function acquireAutopilotLock(lockPath: string): void {
   try {
     mkdirSync(gbrainHomePath(), { recursive: true });
@@ -427,7 +428,15 @@ function acquireAutopilotLock(lockPath: string): void {
       console.log(`Stale autopilot lock found (${decision.reason}). Taking over.`);
     }
     writeFileSync(lockPath, String(process.pid));
-  } catch { /* best-effort */ }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EROFS') {
+      console.warn(`[autopilot] Read-only filesystem (EROFS) at ${lockPath}, starting without a lock.`);
+      return;
+    }
+    throw opError('writer_lock_unavailable', `Autopilot could not acquire ${lockPath}: ${error instanceof Error ? error.message : String(error)}`,
+      'Check that the daemon can write its lock file, then restart autopilot.',
+      { why: 'Without the lock, another autopilot could start on this brain.' });
+  }
 }
 
 /** Spawn the managed `gbrain jobs work` child under ChildWorkerSupervisor (Minions dispatch mode). */
