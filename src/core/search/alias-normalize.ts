@@ -32,6 +32,31 @@ export function normalizeAlias(raw: string): string {
     .trim();
 }
 
+/** Display names for a frontmatter rewrite. An explicit list already defines its own name boundaries. */
+export function aliasNames(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((name): name is string => typeof name === 'string');
+  if (typeof value !== 'string') return [];
+
+  const names: string[] = [];
+  const shortNames: string[] = [];
+  // Join dotted suffixes and PhD. Other bare fields can be exact aliases in their own right.
+  const spelling = /([^,\s][^,]*)(?:,\s*(?:ph\.?d\.?|m\.d\.?|(?:jr|sr|ii|iii|iv|esq|md|mba|cpa|inc|corp|co|ltd|llc|plc)\.)\s*(?=,|$))*/gi;
+  for (const [full, first] of value.matchAll(spelling)) {
+    names.push(full.trimEnd());
+    if (full !== first) shortNames.push(first!.trimEnd());
+  }
+  // The scalar index already answered to the short spelling. A list indexes each entry whole.
+  const indexed = new Set(names.map(normalizeAlias));
+  for (const short of shortNames) {
+    const key = normalizeAlias(short);
+    if (key && !indexed.has(key)) {
+      names.push(short);
+      indexed.add(key);
+    }
+  }
+  return names;
+}
+
 /**
  * Coerce a frontmatter `aliases:` value (which may be a scalar string, an
  * array, or absent/garbage) into a deduped list of normalized, non-empty

@@ -22,7 +22,7 @@ import type { BrainEngine } from '../engine.ts';
 import { opError } from '../ops/contract.ts';
 import { normalizeSlug } from '../utils.ts';
 import { slugify } from '../entities/resolve.ts';
-import { normalizeAlias } from '../search/alias-normalize.ts';
+import { aliasNames, normalizeAlias } from '../search/alias-normalize.ts';
 import { resolvePersonTypes } from '../schema-pack/entity-types.ts';
 import { appendContextNote } from '../facts/subject-infer.ts';
 import { PROMOTE_NOTE } from '../facts/conversation-relink-carry.ts';
@@ -166,7 +166,7 @@ export async function planPromote(engine: BrainEngine, opts: PromoteOptions): Pr
       targetRevision = (await engine.readPageSnapshot(target, { sourceId: opts.sourceId }))?.revision ?? null;
       targetPrivate = page.private;
       title = page.title ?? target;
-      existingAliases = Array.isArray(page.aliases) ? page.aliases.filter((a): a is string => typeof a === 'string') : [];
+      existingAliases = aliasNames(page.aliases);
     }
   } else {
     if (!target || !title) block(refuse('needs_slug_and_name', `${c.name} is a ${c.kind === 'relationship' ? 'relationship' : 'first name'} only, so gbrain will not name a page from it.`,

@@ -29,6 +29,7 @@ import { randomBytes } from 'node:crypto';
 import type { BrainEngine, PageSnapshot } from '../engine.ts';
 import { OperationError, opError, type OperationContext } from '../ops/contract.ts';
 import { serializeMarkdown } from '../markdown.ts';
+import { aliasNames } from '../search/alias-normalize.ts';
 import { assertInlineBody } from '../page-body/page-shape.ts';
 import { resolveStrictEntityReference } from '../entities/resolve.ts';
 import { maintenancePreflight, publishMaintenancePage, submitDatabaseMaintenanceIntent } from '../persistence/prepared-maintenance.ts';
@@ -179,7 +180,7 @@ async function publishPage(ctx: OperationContext, r: PromotionReceipt, plan: Sto
       `Release this promote with gbrain people undo ${r.id}, then preview again.`, { docs: `${PEOPLE_DOCS}#promote` });
   }
   if (!plan.aliases.length) return 'unchanged';
-  const existing = frontmatterAliases(snapshot.page.frontmatter);
+  const existing = aliasNames(snapshot.page.frontmatter?.aliases);
   if (plan.aliases.every(a => existing.includes(a))) return 'aliases_added';
   if (snapshot.revision !== plan.target_revision) {
     throw opError('preview_changed', `${plan.target} changed since the preview, so no alias was added.`,
@@ -368,7 +369,7 @@ async function undoLeased(ctx: OperationContext, r: PromotionReceipt): Promise<U
       page = 'deleted';
     }
   } else if (snapshot && !snapshot.page.deleted_at && plan.mode === 'into' && plan.aliases.length) {
-    const existing = frontmatterAliases(snapshot.page.frontmatter);
+    const existing = aliasNames(snapshot.page.frontmatter?.aliases);
     if (plan.aliases.some(a => existing.includes(a))) {
       assertInlineBody({ ...snapshot.page, slug: plan.target, source_id: r.source_id }, 'people undo');
       const p = snapshot.page;

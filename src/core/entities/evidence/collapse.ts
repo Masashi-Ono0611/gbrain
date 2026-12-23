@@ -42,6 +42,7 @@ import { serializePageToMarkdown } from '../../markdown.ts';
 import { withoutBody } from '../../page-body/page-shape.ts';
 import { importFromFile } from '../../import-file.ts';
 import { OperationError } from '../../ops/contract.ts';
+import { aliasNames } from '../../search/alias-normalize.ts';
 import { canonicalOf, commitBrainFiles, decisionId, git } from '../identity-decisions.ts';
 import { personPageTypes, strictNameFold } from '../duplicates.ts';
 
@@ -138,14 +139,15 @@ async function storeOf(engine: BrainEngine, sourceId: string): Promise<Store> {
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string').map(x => x.trim()).filter(Boolean);
+const pageAliases = (fm: Record<string, unknown>) => strings(aliasNames(fm.aliases));
 const retiredFm = (fm: Record<string, unknown>) => ['merged_into', 'superseded_by'].some(k => strings(fm[k]).length > 0)
   || ['false', 'no'].includes(String(fm.canonical ?? '').toLowerCase()) || fm[COLLAPSE_KEY] !== undefined;
 
 /** The aliases the kept page gains: the retired page's title and aliases, less any the kept page already answers to. */
 function aliasesToAdd(keptTitle: string, keptFm: Record<string, unknown>, retiredTitle: string, retiredFm: Record<string, unknown>): string[] {
-  const known = new Set([keptTitle, ...strings(keptFm.aliases)].map(a => strictNameFold(a)).filter(Boolean));
+  const known = new Set([keptTitle, ...pageAliases(keptFm)].map(a => strictNameFold(a)).filter(Boolean));
   const out: string[] = [];
-  for (const a of [retiredTitle, ...strings(retiredFm.aliases)]) {
+  for (const a of [retiredTitle, ...pageAliases(retiredFm)]) {
     const f = strictNameFold(a);
     if (!a.trim() || !f || known.has(f)) continue;
     known.add(f);
@@ -233,14 +235,15 @@ function collapseDelta(c: { canonical: string; retired: string; at: string; stor
   return {
     aliases,
     retired: { merged_into: c.canonical, [COLLAPSE_KEY]: { class: 'C7', at: c.at, store: c.store, ...(c.fileWritten !== undefined ? { file_written: c.fileWritten } : {}), ...(aliases.length ? { aliases } : {}) } },
-    kept: aliases.length ? { aliases: [...strings(keptFm.aliases), ...aliases] } : {},
+    kept: aliases.length ? { aliases: [...pageAliases(keptFm), ...aliases] } : {},
   };
 }
 
 function undoDelta(rec: CollapseRecord, goneFm: Record<string, unknown>, keptFm: Record<string, unknown> | null) {
   if (strings(goneFm.merged_into)[0] !== rec.canonical || goneFm[COLLAPSE_KEY] === undefined) return null;
-  const left = keptFm ? strings(keptFm.aliases).filter(a => !rec.aliases.includes(a)) : [];
-  const kept = keptFm && rec.aliases.some(a => strings(keptFm.aliases).includes(a)) ? { aliases: left.length ? left : undefined } : {};
+  const existing = keptFm ? pageAliases(keptFm) : [];
+  const left = existing.filter(a => !rec.aliases.includes(a));
+  const kept = left.length < existing.length ? { aliases: left.length ? left : undefined } : {};
   return { retired: { merged_into: undefined, [COLLAPSE_KEY]: undefined }, kept };
 }
 
