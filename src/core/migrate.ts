@@ -19,6 +19,7 @@ import {
   isRetryableConnError,
 } from './retry-matcher.ts';
 import { repairTimelineDedupIndex } from './timeline-dedup-repair.ts';
+import { finishBoundedPageVectorBackfill } from './search-vector-backfill.ts';
 import { hardenFailureLine, hardenFunctionSearchPaths } from './function-search-path.ts';
 import { ensureOwnerOnlyMarkTriggersAtRun } from './access/owner-only-marks.ts';
 import { resumePageRevisionBackfill } from './page-state/revision-backfill-schema.ts';
@@ -380,13 +381,10 @@ export async function runMigrations(engine: BrainEngine): Promise<{ applied: num
 
 async function runMigrationsLocked(engine: BrainEngine): Promise<{ applied: number; current: number }> {
   const currentStr = await engine.getConfig('version');
-  const current = parseInt(currentStr || '1', 10);
+  let current = parseInt(currentStr || '1', 10);
   noteSchemaVersion(engine, current);
 
-  // Sort by version ascending so array insertion order doesn't affect
-  // correctness. Migrations MUST run in version order; if v16 accidentally
-  // precedes v15 in MIGRATIONS, setConfig(version, 16) would cause v15 to
-  // be skipped on the next iteration.
+  // Apply in version order so stamping one migration never skips an earlier one.
   const sorted = [...MIGRATIONS].sort((a, b) => a.version - b.version);
 
   const pending = sorted.filter(m => m.version > current);
@@ -507,12 +505,14 @@ async function runMigrationsLocked(engine: BrainEngine): Promise<{ applied: numb
 
     for (const m of pending) {
       await assertSchemaMigrationLockHeld();
+      if (current === 245) await finishBoundedPageVectorBackfill(engine);
       if (!quietReplay) process.stderr.write(`  [${m.version}] ${m.name}...\n`);
       try {
         await applyOneMigration(engine, m);
         // Update version after both SQL and handler succeed. Inside the same
         // catch so a stamp-write failure is also NAMED in quiet mode.
         await engine.setConfig('version', String(m.version));
+        current = m.version;
         noteSchemaVersion(engine, m.version);
       } catch (err) {
         // Quiet fresh-install replay: name the failing migration — without the

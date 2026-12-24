@@ -5483,7 +5483,7 @@ ALTER SEQUENCE public."open_loops_id_seq" OWNED BY public.open_loops.id;
 
 ALTER SEQUENCE public."page_aliases_id_seq" OWNED BY public.page_aliases.id;
 
-SELECT setval('public."page_generation_clock_seq"', 8, true);
+SELECT setval('public."page_generation_clock_seq"', 9, true);
 
 SELECT nextval('public."page_generation_clock_seq"') WHERE '__FTS_LANGUAGE__' <> 'english';
 

@@ -19,7 +19,7 @@
 
 import type { BrainEngine } from './engine.ts';
 import { checkpointKey } from './backfill-base.ts';
-import { chunkSearchVectorSql, pageSearchVectorSql } from './fts-language.ts';
+import { chunkSearchVectorSql, getFtsLanguage, PAGE_TIMELINE_ENTRIES_FTS_MAX_CHARS, pageSearchVectorSql } from './fts-language.ts';
 import { sanitizeRemoteBody } from './remote-body.ts';
 
 /** Rows per backfill UPDATE. Keyset-batched so one statement never locks the whole table. */
@@ -143,4 +143,18 @@ export async function backfillPageVectors(engine: BrainEngine, opts: VectorBackf
     if (cursor >= hi) break;
   }
   return total;
+}
+
+/** Once v245 is stamped it has finished the timeline pass and cleared this cursor.
+ * Finish the entry-history pass under the same stamp so an interruption resumes it. */
+export async function finishBoundedPageVectorBackfill(engine: BrainEngine): Promise<void> {
+  const checkpoint = 'page_vector_bounded_timeline';
+  await backfillPageVectors(engine, {
+    lang: getFtsLanguage(), checkpoint, range: BACKFILL_BATCH_SIZE,
+    // Count the space within each summary/detail pair and the separators
+    // between pairs without materializing the joined history.
+    where: `(SELECT sum(char_length(summary)::bigint + char_length(detail) + 2) - 1
+             FROM timeline_entries WHERE page_id = pages.id) > ${PAGE_TIMELINE_ENTRIES_FTS_MAX_CHARS}`,
+  });
+  await engine.unsetConfig(checkpointKey(checkpoint));
 }
