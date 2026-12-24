@@ -69,8 +69,9 @@ export async function recordReextractMemo(db: BrainEngine, sourceId: string, slu
   if (!outcome) return;
   const terminal = inlineTerminalVersion(slug, outcome.source_session);
   const currentEffectiveDate = outcome.effective_date ? new Date(outcome.effective_date).toISOString().slice(0, 10) : 'none';
-  await db.executeRaw(`DELETE FROM fact_relink_attempts WHERE source_id = $1 AND tier = $2 AND target_slug = $3`, [sourceId, PAID_REEXTRACT, slug]);
+  // A matching attempt may have been recorded since the checkpoint read.
   if (terminal && outcome.hash && terminal.effectiveDate !== currentEffectiveDate) return;
+  await db.executeRaw(`DELETE FROM fact_relink_attempts WHERE source_id = $1 AND tier = $2 AND target_slug = $3`, [sourceId, PAID_REEXTRACT, slug]);
   const memoHash = outcome.hash && terminal !== null ? terminal.hash : outcome.hash;
   await db.executeRaw(`INSERT INTO fact_relink_attempts (source_id, fact_id, outcome, reason, tier, model, target_slug, run_id, attempted_at)
     VALUES ($1, $2, $3, $4, $3, NULL, $5, NULL, now())
