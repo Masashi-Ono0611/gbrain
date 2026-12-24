@@ -67,7 +67,7 @@ import { entitySavedFacts, stripCollapseColumns } from '../search/entity-facts.t
 import { FACT_MATCH_STOPWORDS, matchingSavedFacts } from '../search/saved-facts-match.ts';
 import { collapseFactReads } from '../facts/capture-dedup.ts';
 import { mentionCoverageNotice, readMentionCoverage } from '../mentions/coverage.ts';
-import { keepEnumeratedRows, keywordCountMeta, keywordOnlyBounds, parseSearchPaging, queryKeywordCountFilters, queryUnlistedCountFilters, readKeywordPage, runKeywordOnlySearch, startKeywordCount, withCountMeta } from '../search/keyword-paging.ts';
+import { budgetKeywordPageChunks, keepEnumeratedRows, keywordCountMeta, keywordOnlyBounds, parseSearchPaging, queryKeywordCountFilters, queryUnlistedCountFilters, readKeywordPage, runKeywordOnlySearch, startKeywordCount, withCountMeta } from '../search/keyword-paging.ts';
 import { searchLimitCap } from '../search/eval-pool-depth.ts';
 import { heldFilesNotice, stampHeldHits } from '../persistence/held-reads.ts';
 import { opError } from './contract.ts';
@@ -128,8 +128,8 @@ function thinkScopeFromQueryScope(scope: SourceScope): { sourceId?: string; allo
  * `mcp.result_rows: full` or gbrain's thin client). Every internal consumer
  * (capture, response meta, last-retrieved bump) has already read full rows.
  */
-function searchOutput(ctx: OperationContext, p: Record<string, unknown>, results: SearchResult[], meta: Record<string, unknown>, snippetCap: number,
-  timings: SearchTimings, evidence?: { delivery: DeliveryMeta; explicitSnippet: boolean }, operatorMeetings?: OperatorMeetingSet, chunkDateHeader?: { unavailable: boolean }): SearchResult[] {
+async function searchOutput(ctx: OperationContext, p: Record<string, unknown>, results: SearchResult[], meta: Record<string, unknown>, snippetCap: number,
+  timings: SearchTimings, evidence?: { delivery: DeliveryMeta; explicitSnippet: boolean }, operatorMeetings?: OperatorMeetingSet, chunkDateHeader?: { unavailable: boolean }): Promise<SearchResult[]> {
   const rows = resultRowsFor(ctx, p.fields);
   const lean = { keepId: leanRowsKeepId(ctx) };
   // `explain: true` — every row carries its score breakdown (kept in lean rows).
@@ -160,7 +160,8 @@ function searchOutput(ctx: OperationContext, p: Record<string, unknown>, results
     const effectiveCap = resultChunkCap(p.snippet_chars, snippetCap);
     const trimmed = trimWeakKeywordNoise(output.results, { ...weakTrim, skipSnippetCap: Number.isFinite(effectiveCap) && effectiveCap < WEAK_KEYWORD_SNIPPET_CHARS, hasDateHeader });
     if (trimmed.length !== output.results.length) (output.meta as Record<string, unknown>).returned_count = trimmed.length;
-    const visible = applySnippetCap(trimmed, effectiveCap, hasDateHeader);
+    const snippets = applySnippetCap(trimmed, effectiveCap, hasDateHeader);
+    const visible = meta.match === 'keyword' ? await budgetKeywordPageChunks(ctx.engine, snippets, p.token_budget, hasDateHeader, untrusted, operatorMeetings) : snippets;
     return emit(output, attachTerms(visible, projectRows(fenceTranscriptRows(visible, undefined, untrusted, operatorMeetings, hasDateHeader).map(factRowOutput), rows, lean), output.meta));
   }
   const output = redactRetrievalOutput(results, { ...meta, delivery: evidence.delivery, ...shown });

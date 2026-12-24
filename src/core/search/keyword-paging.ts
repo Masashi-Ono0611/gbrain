@@ -43,6 +43,9 @@ import { loadConfigWithEngine } from '../config.ts';
 import { resolveCjkKeywordDeadlineMs } from './cjk-keyword-deadline.ts';
 import { resolveSearchDateBounds } from './date-bounds.ts';
 import { requestSignal, withRequestSignal } from '../request-signal.ts';
+import { loadSearchModeConfig } from './mode.ts';
+import { estimateTokens } from './token-budget.ts';
+import { deliveredQuoteText, deliveredQuoteTitle, type OperatorMeetingSet } from './transcript-quote.ts';
 
 export type SearchMatch = 'hybrid' | 'keyword';
 
@@ -612,6 +615,24 @@ export async function runKeywordOnlySearch(
 export function keepEnumeratedRows<T extends SearchResult>(enumerated: SearchResult[], delivered: T[]): Array<T | SearchResult> {
   const byPage = new Map(delivered.map(r => [r.page_id, r]));
   return enumerated.map(r => byPage.get(r.page_id) ?? { ...r, chunk_text: '', evidence_omitted: true });
+}
+
+/** Every keyword page needs its title. Spend the remaining chunk budget on complete snippets in rank order. */
+export async function budgetKeywordPageChunks(
+  engine: BrainEngine, rows: SearchResult[], requested: unknown, dateHeader: boolean, untrusted: boolean, operatorMeetings?: OperatorMeetingSet,
+): Promise<SearchResult[]> {
+  const budget = typeof requested === 'number' ? requested
+    : (await loadSearchModeConfig(engine)).overrides?.tokenBudget;
+  if (!budget || budget <= 0 || !Number.isFinite(budget)) return rows;
+  let remaining = budget;
+  for (const row of rows) remaining -= estimateTokens(deliveredQuoteTitle(row, row.title, untrusted, operatorMeetings));
+  const admitted = rows.filter(row => {
+    const cost = estimateTokens(deliveredQuoteText(row, row.chunk_text, dateHeader, untrusted, operatorMeetings));
+    if (cost > remaining) return false;
+    remaining -= cost;
+    return true;
+  });
+  return admitted.length === rows.length ? rows : keepEnumeratedRows(rows, admitted);
 }
 
 /**
