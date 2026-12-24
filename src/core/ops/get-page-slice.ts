@@ -260,7 +260,9 @@ export async function readGrep(stream: AsyncIterable<Buffer>, term: string, cont
       full = clipped = true;
       const room = budget - chars - sep.length;
       if (room <= 0) return false;
-      piece = sep + head(p.text, room);
+      const prefix = head(p.text, room);
+      if (!prefix) return false;
+      piece = sep + prefix;
     } else if (p.clipped) {
       full = clipped = true;
     }
