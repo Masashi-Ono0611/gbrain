@@ -503,17 +503,17 @@ export async function listOpenLoops(
  */
 export async function markStaleLoops(engine: BrainEngine, sourceId: string): Promise<number> {
   const rows = await engine.executeRaw<{ id: number }>(
-    `UPDATE open_loops
+    `UPDATE open_loops l
        SET status = 'stale', closed_at = now(), closed_by = 'staleness', updated_at = now()
      WHERE source_id = $1 AND status = 'open' AND detector = 'llm_extract'
-       AND (
-         -- Overdue alone isn't stale: an actively-discussed commitment
-         -- (fresh last_activity_at) must not ping-pong stale->open->stale
-         -- against the upsert's reopen on every sweep.
-         (due_at IS NOT NULL AND due_at < now() - interval '14 days'
-            AND last_activity_at < now() - interval '14 days')
-         OR last_activity_at < now() - interval '90 days'
-       )
+       AND last_activity_at < now() - interval '14 days'
+       -- The thread page's date advances even when newer mail doesn't re-extract the loop.
+       AND GREATEST(last_activity_at, (
+         SELECT p.effective_date FROM pages p
+          WHERE p.source_id = l.source_id AND p.slug = l.page_slug AND p.deleted_at IS NULL
+            AND p.frontmatter->>'thread_id' = l.thread_id AND p.effective_date_source = 'date'
+       )) < now() - CASE WHEN due_at < now() - interval '14 days'
+                         THEN interval '14 days' ELSE interval '90 days' END
      RETURNING id`,
     [sourceId],
   );
