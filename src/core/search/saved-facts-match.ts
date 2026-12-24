@@ -147,6 +147,21 @@ export async function matchingSavedFacts(ctx: OperationContext, scope: { sourceI
   const lang = getFtsLanguage();
   const doc = factsFtsDocument('f');
   // CJK words match as substrings; without one the scan is the any-word tsquery alone, which the facts keyword index serves.
+  const anyWord = pats.some(Boolean) ? `(${doc} @@ k.anyq OR lower(f.fact || ' ' || COALESCE(f.entity_slug, '')) LIKE ANY(k.pats))` : `${doc} @@ k.anyq`;
+  const matchedWords = `ARRAY(SELECT w.i FROM w, (SELECT ${doc} AS d OFFSET 0) x WHERE CASE WHEN w.pat IS NOT NULL THEN lower(f.fact || ' ' || COALESCE(f.entity_slug, '')) LIKE w.pat
+             ELSE x.d @@ w.tq END ORDER BY w.i)`;
+  let keywordFilter = anyWord;
+  if (scope.beforeDate) {
+    // The cutoff admits some expired facts. Split the candidate lookup so unexpired facts can use the
+    // partial keyword index. Even a correction needs two words (or the sole query word) before a policy lookup.
+    const candidateIds = (state: string) => `SELECT f.id FROM facts f, k
+      WHERE f.source_id = ANY($1::text[]) AND ${state} AND ${anyWord}
+        AND cardinality(${matchedWords}) >= LEAST(2, k.n)`;
+    keywordFilter = `f.id = ANY(ARRAY(
+      ${candidateIds('f.expired_at IS NULL')}
+      UNION ALL
+      ${candidateIds('f.expired_at IS NOT NULL AND f.superseded_by IS NOT NULL')}))`;
+  }
   try {
     // Most searches have no saved fact to find: the uncorrelated EXISTS is an indexed probe
     // (idx_facts_since) the planner runs once, before the keyword scan, and the scan is skipped
@@ -171,14 +186,13 @@ export async function matchingSavedFacts(ctx: OperationContext, scope: { sourceI
        )
        SELECT * FROM (SELECT m.*, row_number() OVER (PARTITION BY m.cue AND cardinality(m.matched) < m.need ORDER BY cardinality(m.matched) DESC, m.at DESC, m.id DESC) AS pool_rank FROM (
          SELECT f.id, f.fact, f.entity_slug, f.kind, f.valid_from::text AS valid_from, f.source, COALESCE(f.valid_from, f.created_at) AS at, f.dimension, ${SAVED_FACT_COLLAPSE_COLUMNS},
-           ARRAY(SELECT w.i FROM w, (SELECT ${doc} AS d OFFSET 0) x WHERE CASE WHEN w.pat IS NOT NULL THEN lower(f.fact || ' ' || COALESCE(f.entity_slug, '')) LIKE w.pat
-             ELSE x.d @@ w.tq END ORDER BY w.i) AS matched,
+           ${matchedWords} AS matched,
            LEAST(4, GREATEST(LEAST(2, k.n), ceil(k.n * 0.75)::int)) AS need,
            ($6::boolean AND f.fact ~* $5) AS cue, f.trust_tier, ${trustRankSql('f.trust_tier')} AS trust_rank
          FROM facts f, k
          WHERE ${active}
            ${eligible}
-           AND ${pats.some(Boolean) ? `(${doc} @@ k.anyq OR lower(f.fact || ' ' || COALESCE(f.entity_slug, '')) LIKE ANY(k.pats))` : `${doc} @@ k.anyq`}
+           AND ${keywordFilter}
            AND EXISTS (SELECT 1 FROM facts f WHERE ${active} LIMIT 1)
        ) m
        WHERE cardinality(m.matched) >= CASE WHEN m.cue THEN LEAST(2, m.need) ELSE m.need END) p
