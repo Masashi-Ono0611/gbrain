@@ -801,6 +801,7 @@ test/legacy-page-view-digest.test.ts
 test/legacy-part5-refusal-secrets.test.ts
 test/libraries/access-recheck.test.ts
 test/libraries/kept-excerpt.test.ts
+test/libraries/overlapping-work-and-guards.test.ts
 test/libraries/pins-and-grants.test.ts
 test/libraries/saved-memory-guards.test.ts
 test/libraries/unattached-brain-cost.test.ts
