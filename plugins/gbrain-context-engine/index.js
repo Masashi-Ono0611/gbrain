@@ -5624,7 +5624,7 @@ var init_fence_scan = __esm(() => {
 function hasCJK(s) {
   return CJK_RANGES_REGEX.test(s);
 }
-var CJK_SLUG_CHARS = "一-鿿぀-ゟ゠-ヿ가-힯", CJK_RANGES_REGEX, SLUG_WORD_CHARS = "\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}\\p{N}", PAGE_SLUG_SEG, CJK_UNIT_RANGES, CJK_UNIT_MIN;
+var CJK_SLUG_CHARS = "一-鿿぀-ゟ゠-ヿ가-힯", CJK_RANGES_REGEX, SLUG_WORD_CHARS = "\\p{Lu}\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}\\p{N}", PAGE_SLUG_SEG, CJK_UNIT_RANGES, CJK_UNIT_MIN;
 var init_cjk = __esm(() => {
   CJK_RANGES_REGEX = new RegExp(`[${CJK_SLUG_CHARS}]`);
   PAGE_SLUG_SEG = `[${SLUG_WORD_CHARS}][${SLUG_WORD_CHARS}\\-]*`;
@@ -9558,7 +9558,7 @@ var init_takes_fence = __esm(() => {
   init_sync();
   init_fence_shared();
   init_fence_scan();
-  HOLDER_REGEX = new RegExp(`^(?:world|brain|(?:people|companies)/${SLUG_SEGMENT_PATTERN.source}|${SLUG_SEGMENT_PATTERN.source})$`, "u");
+  HOLDER_REGEX = new RegExp(`^(?!.*\\p{Lu})(?:world|brain|(?:people|companies)/${SLUG_SEGMENT_PATTERN.source}|${SLUG_SEGMENT_PATTERN.source})$`, "u");
   TAKE_KIND_VALUES = new Set(["fact", "take", "bet", "hunch"]);
   QUALITY_VALUES = new Set(["correct", "incorrect", "partial", "unresolvable"]);
   RESOLUTION_HEADER_TOKENS = ["resolved", "quality", "evidence", "value", "unit", "by"];
